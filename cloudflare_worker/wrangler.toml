@@ -1,0 +1,31 @@
+name = "echolink-turn-worker"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "echolink-7a0c8"
+MONTHLY_LIMIT_GB = "800"
+WARNING_GB = "700"
+CRITICAL_GB = "760"
+TURN_CREDENTIAL_TTL_SECONDS = "3600"
+ANALYTICS_SYNC_INTERVAL_MINUTES = "5"
+ANALYTICS_STALE_MAX_MINUTES = "15"
+
+# Periodic 5-minute Cloudflare TURN Analytics sync
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Atomic central quota coordinator (SQLite-backed Durable Object, Free-plan compatible)
+[[durable_objects.bindings]]
+name = "TURN_QUOTA"
+class_name = "TurnQuotaCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TurnQuotaCoordinator"]
+
+# Set encrypted secrets via Wrangler (never commit them):
+#   npx wrangler secret put TURN_KEY_ID
+#   npx wrangler secret put TURN_KEY_API_TOKEN
+#   npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
+#   npx wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN

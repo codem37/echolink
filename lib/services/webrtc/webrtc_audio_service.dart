@@ -1,0 +1,659 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import '../../core/config/app_config.dart';
+import '../../core/config/webrtc_config.dart';
+import '../../models/pairing_models.dart';
+import '../../models/session_models.dart';
+import '../../models/turn_quota_status.dart';
+import 'turn_credential_service.dart';
+
+/// Manages real-time, consent-based WebRTC audio sessions over Firestore signaling.
+///
+/// Uses a deterministic `sessions/{pairId}` document so neither Person A nor
+/// Person B needs a Firestore composite index, while `sessionNonce` isolates
+/// ICE candidates per sharing session. Audio is never recorded or saved.
+class WebRtcAudioService {
+  WebRtcAudioService({
+    FirebaseFirestore? firestore,
+    TurnCredentialService? turnCredentialService,
+    Future<String?> Function()? getFirebaseIdToken,
+  })  : _db = firestore,
+        _turnService = turnCredentialService ?? TurnCredentialService(),
+        _getFirebaseIdToken = getFirebaseIdToken;
+
+  final FirebaseFirestore? _db;
+  final TurnCredentialService _turnService;
+  final Future<String?> Function()? _getFirebaseIdToken;
+
+  RTCPeerConnection? _peerConnection;
+  MediaStream? _localStream;
+  MediaStream? _remoteStream;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sessionSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _iceSub;
+  final List<RTCIceCandidate> _pendingRemoteCandidates = [];
+  bool _remoteDescriptionSet = false;
+  bool _localMuted = false;
+  bool _speakerphoneOn = true;
+  String? _lastHandledOfferSdp;
+  bool _restartingIce = false;
+
+  final _diagnosticsController =
+      StreamController<ConnectionDiagnostics>.broadcast();
+  ConnectionDiagnostics _diagnostics = const ConnectionDiagnostics.initial();
+
+  Stream<ConnectionDiagnostics> get diagnosticsStream =>
+      _diagnosticsController.stream;
+  ConnectionDiagnostics get currentDiagnostics => _diagnostics;
+  bool get isLocalMuted => _localMuted;
+  bool get isSpeakerphoneOn => _speakerphoneOn;
+  bool get isTurnEndpointConfigured => _turnService.isConfigured;
+  TurnFetchDiagnostics get lastTurnDiagnostics => _turnService.lastDiagnostics;
+
+  Future<TurnQuotaStatus?> fetchTurnStatus() {
+    final tokenGetter = _getFirebaseIdToken ?? () async => null;
+    return _turnService.fetchTurnStatus(getFirebaseIdToken: tokenGetter);
+  }
+
+  /// Pre-fetches TURN credentials so Connection Status displays the verified
+  /// TURN server count and transport protocols (UDP/TCP/TLS) before a call.
+  Future<void> warmTurnCredentials() async {
+    final tokenGetter = _getFirebaseIdToken ?? () async => null;
+    await _turnService.getIceServers(
+      getFirebaseIdToken: tokenGetter,
+      requireTurn: false,
+    );
+    final diag = _turnService.lastDiagnostics;
+    _updateDiagnostics(
+      _diagnostics.copyWith(
+        turnServersCount: diag.parsedTurnServersCount,
+      ),
+    );
+  }
+
+  void _updateDiagnostics(ConnectionDiagnostics next) {
+    _diagnostics = next;
+    if (!_diagnosticsController.isClosed) {
+      _diagnosticsController.add(next);
+    }
+  }
+
+  String _generateNonce() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  /// Watches the deterministic signaling document `sessions/{pairId}`.
+  Stream<LiveAudioSession?> watchPairSession(String pairId) {
+    final db = _db;
+    if (db == null) {
+      return Stream<LiveAudioSession?>.value(null);
+    }
+    return db.collection('sessions').doc(pairId).snapshots().map((snap) {
+      if (!snap.exists || snap.data() == null) return null;
+      return _sessionFromDoc(snap);
+    });
+  }
+
+  Future<Map<String, dynamic>> _prepareIceConfig({
+    required bool forceRelay,
+  }) async {
+    final tokenGetter = _getFirebaseIdToken ?? () async => null;
+    final dynamicServers = await _turnService.getIceServers(
+      getFirebaseIdToken: tokenGetter,
+      requireTurn: forceRelay,
+    );
+    final turnCount = _turnService.lastDiagnostics.parsedTurnServersCount;
+    _updateDiagnostics(
+      _diagnostics.copyWith(
+        phase: WebRtcConnectionPhase.connecting,
+        relayOnlyMode: forceRelay,
+        turnServersCount: turnCount,
+        clearError: true,
+      ),
+    );
+    return WebRtcConfig.buildIceConfiguration(
+      dynamicIceServers: dynamicServers,
+      forceRelay: forceRelay,
+    );
+  }
+
+  /// Person A: Captures microphone audio, creates WebRTC offer, and publishes
+  /// signaling metadata to `sessions/{pairId}`.
+  Future<String> startTransmitterSession({
+    required PairConnection pair,
+    required String transmitterUid,
+    bool forceRelay = false,
+  }) async {
+    final db = _db;
+    if (db == null) {
+      throw StateError(
+        'Firebase is not configured. Configure Firebase to stream live WebRTC audio.',
+      );
+    }
+    if (pair.transmitterUid != transmitterUid) {
+      throw StateError('Only Person A can start microphone sharing.');
+    }
+
+    await disposeSession();
+
+    final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
+
+    final sessionRef = db.collection('sessions').doc(pair.pairId);
+    final sessionNonce = _generateNonce();
+    final now = DateTime.now();
+    final expiresAt = now.add(AppConfig.sessionLifetime);
+
+    // Acquire microphone only when Person A explicitly taps Start Sharing.
+    _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+      'audio': <String, dynamic>{
+        'echoCancellation': true,
+        'noiseSuppression': true,
+        'autoGainControl': true,
+      },
+      'video': false,
+    });
+
+    final pc = await createPeerConnection(iceConfig);
+    _peerConnection = pc;
+    _remoteDescriptionSet = false;
+    _pendingRemoteCandidates.clear();
+
+    for (final track in _localStream!.getAudioTracks()) {
+      await pc.addTrack(track, _localStream!);
+    }
+
+    pc.onIceCandidate = (candidate) {
+      if (candidate.candidate == null) return;
+      sessionRef.collection('transmitterIce').add(<String, dynamic>{
+        'sessionNonce': sessionNonce,
+        'candidate': candidate.candidate,
+        'sdpMid': candidate.sdpMid,
+        'sdpMLineIndex': candidate.sdpMLineIndex,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    };
+
+    _attachConnectionListeners(
+      pc,
+      sessionRef: sessionRef,
+      sessionNonce: sessionNonce,
+      isTransmitter: true,
+    );
+
+    final offer = await pc.createOffer(<String, dynamic>{
+      'offerToReceiveAudio': false,
+      'offerToReceiveVideo': false,
+    });
+    await pc.setLocalDescription(offer);
+
+    await sessionRef.set(<String, dynamic>{
+      'sessionId': pair.pairId,
+      'pairId': pair.pairId,
+      'sessionNonce': sessionNonce,
+      'memberUids': pair.memberUids,
+      'transmitterUid': pair.transmitterUid,
+      'listenerUid': pair.listenerUid,
+      'status': SessionStatus.sharing.name,
+      'listenerConnected': false,
+      'offer': <String, dynamic>{
+        'sdp': offer.sdp,
+        'type': offer.type,
+      },
+      'answer': null,
+      'createdAt': Timestamp.fromDate(now),
+      'expiresAt': Timestamp.fromDate(expiresAt),
+      'lastUpdatedAt': FieldValue.serverTimestamp(),
+    });
+
+    // Listen for Person B's SDP answer matching this sessionNonce.
+    String? lastAnswerSdp;
+    _sessionSub = sessionRef.snapshots().listen((snap) async {
+      final data = snap.data();
+      if (data == null || data['sessionNonce'] != sessionNonce) return;
+      final answerMap = data['answer'] as Map<String, dynamic>?;
+      final answerSdp = answerMap?['sdp'] as String?;
+      if (answerMap != null && answerSdp != null && answerSdp != lastAnswerSdp) {
+        lastAnswerSdp = answerSdp;
+        final answer = RTCSessionDescription(
+          answerSdp,
+          answerMap['type'] as String?,
+        );
+        await pc.setRemoteDescription(answer);
+        _remoteDescriptionSet = true;
+        for (final candidate in _pendingRemoteCandidates) {
+          try {
+            await pc.addCandidate(candidate);
+          } catch (_) {}
+        }
+        _pendingRemoteCandidates.clear();
+      }
+    });
+
+    // Listen for Person B's ICE candidates matching this sessionNonce.
+    _iceSub = sessionRef
+        .collection('listenerIce')
+        .snapshots()
+        .listen((snap) async {
+      for (final change in snap.docChanges) {
+        if (change.type != DocumentChangeType.added) continue;
+        final d = change.doc.data();
+        if (d == null || d['sessionNonce'] != sessionNonce) continue;
+        final candidate = RTCIceCandidate(
+          d['candidate'] as String?,
+          d['sdpMid'] as String?,
+          d['sdpMLineIndex'] as int?,
+        );
+        if (_remoteDescriptionSet) {
+          try {
+            await pc.addCandidate(candidate);
+          } catch (_) {}
+        } else {
+          _pendingRemoteCandidates.add(candidate);
+        }
+      }
+    });
+
+    return pair.pairId;
+  }
+
+  /// Person B: Joins an active session published by Person A and receives audio.
+  /// Never captures or activates Person B's microphone.
+  Future<void> joinAsListener({
+    required LiveAudioSession session,
+    required String listenerUid,
+    bool forceRelay = false,
+  }) async {
+    final db = _db;
+    if (db == null) {
+      throw StateError(
+        'Firebase is not configured. Configure Firebase to listen to live audio.',
+      );
+    }
+    if (session.listenerUid != listenerUid) {
+      throw StateError('Only the paired listener can join this session.');
+    }
+
+    await disposeSession();
+    _localMuted = false;
+
+    final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
+
+    final sessionRef = db.collection('sessions').doc(session.pairId);
+    final snap = await sessionRef.get();
+    final data = snap.data();
+    if (data == null) {
+      throw StateError('Live session no longer exists.');
+    }
+    final sessionNonce = data['sessionNonce'] as String? ?? '';
+    final offerMap = data['offer'] as Map<String, dynamic>?;
+    final initialOfferSdp = offerMap?['sdp'] as String?;
+    if (offerMap == null || initialOfferSdp == null) {
+      throw StateError('Person A has not published an audio offer yet.');
+    }
+
+    final pc = await createPeerConnection(iceConfig);
+    _peerConnection = pc;
+    _remoteDescriptionSet = false;
+    _pendingRemoteCandidates.clear();
+    _lastHandledOfferSdp = initialOfferSdp;
+
+    pc.onTrack = (RTCTrackEvent event) async {
+      if (event.streams.isNotEmpty) {
+        _remoteStream = event.streams.first;
+      }
+      if (event.track.kind == 'audio') {
+        event.track.enabled = !_localMuted;
+        await _applySpeakerphoneRoute();
+      }
+    };
+
+    pc.onIceCandidate = (candidate) {
+      if (candidate.candidate == null) return;
+      sessionRef.collection('listenerIce').add(<String, dynamic>{
+        'sessionNonce': sessionNonce,
+        'candidate': candidate.candidate,
+        'sdpMid': candidate.sdpMid,
+        'sdpMLineIndex': candidate.sdpMLineIndex,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    };
+
+    _attachConnectionListeners(
+      pc,
+      sessionRef: sessionRef,
+      sessionNonce: sessionNonce,
+      isTransmitter: false,
+    );
+
+    final offer = RTCSessionDescription(
+      initialOfferSdp,
+      offerMap['type'] as String?,
+    );
+    await pc.setRemoteDescription(offer);
+    _remoteDescriptionSet = true;
+
+    final answer = await pc.createAnswer(<String, dynamic>{
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': false,
+    });
+    await pc.setLocalDescription(answer);
+
+    await sessionRef.update(<String, dynamic>{
+      'answer': <String, dynamic>{
+        'sdp': answer.sdp,
+        'type': answer.type,
+      },
+      'listenerConnected': true,
+      'status': SessionStatus.connected.name,
+      'lastUpdatedAt': FieldValue.serverTimestamp(),
+    });
+
+    await _applySpeakerphoneRoute();
+
+    // Listen for Person A's ICE candidates matching this sessionNonce.
+    _iceSub = sessionRef
+        .collection('transmitterIce')
+        .snapshots()
+        .listen((snap) async {
+      for (final change in snap.docChanges) {
+        if (change.type != DocumentChangeType.added) continue;
+        final d = change.doc.data();
+        if (d == null || d['sessionNonce'] != sessionNonce) continue;
+        final candidate = RTCIceCandidate(
+          d['candidate'] as String?,
+          d['sdpMid'] as String?,
+          d['sdpMLineIndex'] as int?,
+        );
+        try {
+          await pc.addCandidate(candidate);
+        } catch (_) {}
+      }
+    });
+
+    // Handle stop, sessionNonce rotation, or ICE-restart offer updates.
+    _sessionSub = sessionRef.snapshots().listen((snap) async {
+      final updated = snap.data();
+      if (updated == null) return;
+      final statusStr = updated['status'] as String? ?? 'stopped';
+      if (statusStr == SessionStatus.stopped.name ||
+          updated['sessionNonce'] != sessionNonce) {
+        await disposeSession();
+        return;
+      }
+
+      final nextOffer = updated['offer'] as Map<String, dynamic>?;
+      final nextSdp = nextOffer?['sdp'] as String?;
+      if (nextOffer != null &&
+          nextSdp != null &&
+          nextSdp != _lastHandledOfferSdp) {
+        _lastHandledOfferSdp = nextSdp;
+        await pc.setRemoteDescription(
+          RTCSessionDescription(nextSdp, nextOffer['type'] as String?),
+        );
+        final nextAnswer = await pc.createAnswer(<String, dynamic>{
+          'offerToReceiveAudio': true,
+          'offerToReceiveVideo': false,
+        });
+        await pc.setLocalDescription(nextAnswer);
+        await sessionRef.update(<String, dynamic>{
+          'answer': <String, dynamic>{
+            'sdp': nextAnswer.sdp,
+            'type': nextAnswer.type,
+          },
+          'lastUpdatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+  }
+
+  /// Person B: Mutes or unmutes local audio playback without affecting Person A.
+  void setLocalPlaybackMuted(bool muted) {
+    _localMuted = muted;
+    final tracks = _remoteStream?.getAudioTracks() ?? const [];
+    for (final track in tracks) {
+      track.enabled = !muted;
+    }
+  }
+
+  /// Person B: Switches between loudspeaker and earpiece when no Bluetooth
+  /// headset is active.
+  Future<void> setSpeakerphoneOn(bool enabled) async {
+    _speakerphoneOn = enabled;
+    await _applySpeakerphoneRoute();
+  }
+
+  Future<void> _applySpeakerphoneRoute() async {
+    try {
+      await Helper.setSpeakerphoneOn(_speakerphoneOn);
+    } catch (_) {
+      // Best-effort on platforms that do not support Helper.setSpeakerphoneOn.
+    }
+  }
+
+  /// Person A: Immediately stops microphone capture and marks the session stopped.
+  Future<void> stopTransmitterSession(
+    String? pairId, {
+    String? stopReason,
+  }) async {
+    final db = _db;
+    if (db != null && pairId != null) {
+      try {
+        await db.collection('sessions').doc(pairId).update(<String, dynamic>{
+          'status': SessionStatus.stopped.name,
+          'listenerConnected': false,
+          'stopReason': stopReason,
+          'lastUpdatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {
+        // Still tear down local media immediately even if network is offline.
+      }
+    }
+    await disposeSession();
+  }
+
+  /// Person B: Disconnects from the stream cleanly.
+  Future<void> disconnectListener(String? pairId) async {
+    final db = _db;
+    if (db != null && pairId != null) {
+      try {
+        await db.collection('sessions').doc(pairId).update(<String, dynamic>{
+          'listenerConnected': false,
+          'lastUpdatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {
+        // Ignore network errors during local disconnect.
+      }
+    }
+    await disposeSession();
+  }
+
+  Future<void> disposeSession() async {
+    await _sessionSub?.cancel();
+    _sessionSub = null;
+    await _iceSub?.cancel();
+    _iceSub = null;
+
+    if (_localStream != null) {
+      for (final track in _localStream!.getTracks()) {
+        await track.stop();
+      }
+      await _localStream!.dispose();
+      _localStream = null;
+    }
+
+    if (_remoteStream != null) {
+      for (final track in _remoteStream!.getTracks()) {
+        await track.stop();
+      }
+      await _remoteStream!.dispose();
+      _remoteStream = null;
+    }
+
+    if (_peerConnection != null) {
+      await _peerConnection!.close();
+      await _peerConnection!.dispose();
+      _peerConnection = null;
+    }
+
+    _remoteDescriptionSet = false;
+    _pendingRemoteCandidates.clear();
+    _lastHandledOfferSdp = null;
+    _restartingIce = false;
+    _updateDiagnostics(
+      ConnectionDiagnostics.initial().copyWith(
+        relayOnlyMode: _diagnostics.relayOnlyMode,
+        turnServersCount: _turnService.lastDiagnostics.parsedTurnServersCount,
+      ),
+    );
+  }
+
+  void _attachConnectionListeners(
+    RTCPeerConnection pc, {
+    required DocumentReference<Map<String, dynamic>> sessionRef,
+    required String sessionNonce,
+    required bool isTransmitter,
+  }) {
+    pc.onIceConnectionState = (state) async {
+      final label = state.name;
+      var nextPhase = _diagnostics.phase;
+      if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        nextPhase = WebRtcConnectionPhase.connected;
+        _restartingIce = false;
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateChecking) {
+        nextPhase = WebRtcConnectionPhase.connecting;
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+        nextPhase = WebRtcConnectionPhase.reconnecting;
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        nextPhase = isTransmitter
+            ? WebRtcConnectionPhase.reconnecting
+            : WebRtcConnectionPhase.failed;
+      }
+
+      _updateDiagnostics(
+        _diagnostics.copyWith(iceState: label, phase: nextPhase),
+      );
+
+      if (state == RTCIceConnectionState.RTCIceConnectionStateFailed &&
+          isTransmitter &&
+          !_restartingIce) {
+        _restartingIce = true;
+        try {
+          await pc.restartIce();
+          final restartOffer = await pc.createOffer(<String, dynamic>{
+            'iceRestart': true,
+            'offerToReceiveAudio': false,
+            'offerToReceiveVideo': false,
+          });
+          await pc.setLocalDescription(restartOffer);
+          await sessionRef.update(<String, dynamic>{
+            'status': SessionStatus.reconnecting.name,
+            'offer': <String, dynamic>{
+              'sdp': restartOffer.sdp,
+              'type': restartOffer.type,
+            },
+            'lastUpdatedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {
+          _updateDiagnostics(
+            _diagnostics.copyWith(
+              phase: WebRtcConnectionPhase.failed,
+              lastError: 'ICE restart failed. Stop and start sharing again.',
+            ),
+          );
+        } finally {
+          _restartingIce = false;
+        }
+      }
+    };
+
+    pc.onSignalingState = (state) {
+      _updateDiagnostics(_diagnostics.copyWith(signalingState: state.name));
+    };
+
+    pc.onConnectionState = (state) async {
+      var nextPhase = _diagnostics.phase;
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        nextPhase = WebRtcConnectionPhase.connected;
+        _checkRelayUsage(pc);
+        if (!isTransmitter) {
+          await _applySpeakerphoneRoute();
+        }
+      } else if (state ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
+        nextPhase = WebRtcConnectionPhase.connecting;
+      } else if (state ==
+          RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        nextPhase = WebRtcConnectionPhase.reconnecting;
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        nextPhase = WebRtcConnectionPhase.failed;
+        _updateDiagnostics(
+          _diagnostics.copyWith(
+            peerState: state.name,
+            phase: nextPhase,
+            lastError:
+                'WebRTC peer connection failed. Verify TURN credentials or network connectivity.',
+          ),
+        );
+        return;
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+        nextPhase = WebRtcConnectionPhase.disconnected;
+      }
+
+      _updateDiagnostics(
+        _diagnostics.copyWith(peerState: state.name, phase: nextPhase),
+      );
+    };
+  }
+
+  Future<void> _checkRelayUsage(RTCPeerConnection pc) async {
+    try {
+      final stats = await pc.getStats();
+      var relay = false;
+      for (final report in stats) {
+        if (report.type == 'local-candidate' ||
+            report.type == 'remote-candidate') {
+          final candidateType = report.values['candidateType'] as String?;
+          if (candidateType == 'relay') {
+            relay = true;
+            break;
+          }
+        }
+      }
+      _updateDiagnostics(_diagnostics.copyWith(usingTurnRelay: relay));
+    } catch (_) {
+      // Stats inspection is best-effort.
+    }
+  }
+
+  LiveAudioSession _sessionFromDoc(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data()!;
+    final statusName = data['status'] as String? ?? 'idle';
+    final status = SessionStatus.values.firstWhere(
+      (s) => s.name == statusName,
+      orElse: () => SessionStatus.idle,
+    );
+    return LiveAudioSession(
+      sessionId: doc.id,
+      pairId: data['pairId'] as String? ?? doc.id,
+      transmitterUid: data['transmitterUid'] as String? ?? '',
+      listenerUid: data['listenerUid'] as String? ?? '',
+      status: status,
+      sessionNonce: data['sessionNonce'] as String? ?? '',
+      createdAt:
+          (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      expiresAt:
+          (data['expiresAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      listenerConnected: data['listenerConnected'] as bool? ?? false,
+      stopReason: data['stopReason'] as String?,
+      lastUpdatedAt: (data['lastUpdatedAt'] as Timestamp?)?.toDate(),
+    );
+  }
+}

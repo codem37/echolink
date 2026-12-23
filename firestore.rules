@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPairMember(pairData) {
+      return isSignedIn()
+        && pairData.memberUids is list
+        && pairData.memberUids.size() == 2
+        && request.auth.uid in pairData.memberUids;
+    }
+
+    // Deny everything by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // One-time, expiring pairing invitations.
+    match /pairInvites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && request.resource.data.creatorUid == request.auth.uid
+        && request.resource.data.used == false
+        && request.resource.data.expiresAt > request.time;
+
+      // Only an authenticated non-creator can accept an unused, unexpired invite once.
+      allow update: if isSignedIn()
+        && resource.data.used == false
+        && request.time < resource.data.expiresAt
+        && request.auth.uid != resource.data.creatorUid
+        && request.resource.data.used == true
+        && request.resource.data.usedByUid == request.auth.uid
+        && request.resource.data.creatorUid == resource.data.creatorUid;
+
+      allow delete: if isSignedIn()
+        && resource.data.creatorUid == request.auth.uid;
+    }
+
+    // Strictly two-member active connections.
+    match /pairs/{pairId} {
+      allow get: if isPairMember(resource.data);
+      // Firestore's static query analyzer requires list rules to match the
+      // arrayContains query directly; create/update rules enforce size() == 2.
+      allow list: if isSignedIn()
+        && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn()
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids.size() == 2
+        && request.auth.uid in request.resource.data.memberUids
+        && request.resource.data.transmitterUid != request.resource.data.listenerUid
+        && request.resource.data.transmitterUid in request.resource.data.memberUids
+        && request.resource.data.listenerUid in request.resource.data.memberUids
+        && request.resource.data.status == 'active';
+
+      // Either member may revoke (unpair) the connection.
+      allow update: if isPairMember(resource.data)
+        && request.resource.data.memberUids == resource.data.memberUids
+        && request.resource.data.transmitterUid == resource.data.transmitterUid
+        && request.resource.data.listenerUid == resource.data.listenerUid
+        && request.resource.data.status == 'revoked';
+
+      allow delete: if false;
+    }
+
+    // Live WebRTC signaling sessions keyed by deterministic pairId (no audio stored).
+    match /sessions/{pairId} {
+      function activePair() {
+        return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+      }
+
+      function activePairExists() {
+        return exists(/databases/$(database)/documents/pairs/$(pairId))
+          && activePair().status == 'active'
+          && request.auth.uid in activePair().memberUids;
+      }
+
+      allow get: if isSignedIn() && activePairExists();
+      allow list: if false;
+
+      // Only Person A (transmitterUid) can create or overwrite a sharing session.
+      allow create: if isSignedIn()
+        && activePairExists()
+        && request.auth.uid == activePair().transmitterUid
+        && request.resource.data.pairId == pairId
+        && request.resource.data.transmitterUid == activePair().transmitterUid
+        && request.resource.data.listenerUid == activePair().listenerUid;
+
+      // Person A can update/restart/stop; Person B can only submit answer/listenerConnected.
+      allow update: if isSignedIn()
+        && activePairExists()
+        && (
+          request.auth.uid == activePair().transmitterUid
+          || (
+            request.auth.uid == activePair().listenerUid
+            && request.resource.data.offer == resource.data.offer
+            && request.resource.data.sessionNonce == resource.data.sessionNonce
+            && request.resource.data.transmitterUid == resource.data.transmitterUid
+            && (request.resource.data.status == resource.data.status || request.resource.data.status in ['connected', 'stopped'])
+          )
+        );
+
+      match /transmitterIce/{candidateId} {
+        allow read: if isSignedIn() && activePairExists();
+        allow create: if isSignedIn()
+          && activePairExists()
+          && request.auth.uid == activePair().transmitterUid;
+      }
+
+      match /listenerIce/{candidateId} {
+        allow read: if isSignedIn() && activePairExists();
+        allow create: if isSignedIn()
+          && activePairExists()
+          && request.auth.uid == activePair().listenerUid;
+      }
+    }
+  }
+}

@@ -1,0 +1,182 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../app/app_controller.dart';
+import '../../core/theme/app_theme.dart';
+
+/// Screen 9: Privacy and Permissions.
+class PrivacyPermissionsScreen extends StatefulWidget {
+  const PrivacyPermissionsScreen({super.key});
+
+  @override
+  State<PrivacyPermissionsScreen> createState() =>
+      _PrivacyPermissionsScreenState();
+}
+
+class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<AppController>().refreshPermissions();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<AppController>();
+    final perms = controller.permissions;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Privacy & Permissions')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'RUNTIME PERMISSIONS',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _PermissionTile(
+                      icon: Icons.mic_rounded,
+                      title: 'Microphone',
+                      subtitle: 'Used only when Person A taps Start Sharing.',
+                      granted: perms.microphoneGranted,
+                      onRequest: controller.requestMicrophonePermission,
+                    ),
+                    const Divider(height: 20),
+                    _PermissionTile(
+                      icon: Icons.notifications_active_outlined,
+                      title: 'Ongoing Notification (Android)',
+                      subtitle:
+                          'Displays active microphone indicator & Stop button.',
+                      granted: perms.notificationsGranted,
+                      onRequest: controller.requestNotificationPermission,
+                    ),
+                    const Divider(height: 20),
+                    _PermissionTile(
+                      icon: Icons.bluetooth_audio_rounded,
+                      title: 'Bluetooth Audio',
+                      subtitle: 'Routes audio to paired headsets when available.',
+                      granted: perms.bluetoothGranted,
+                      onRequest: controller.requestBluetoothPermission,
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      onPressed: controller.openAppSettings,
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open System App Settings'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    Text(
+                      'CONSENT & PLATFORM GUARANTEES',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
+                      ),
+                    ),
+                    SizedBox(height: 12),
+                    Text(
+                      '• Person B can never activate Person A\'s microphone remotely.\n'
+                      '• No audio is recorded, cached, or stored in Firestore or Cloud Storage.\n'
+                      '• Android and iOS may suspend or terminate background audio due to OS power policies, calls, or Siri interruptions.\n'
+                      '• Either user can unpair at any time to revoke signaling access immediately.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.55,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PermissionTile extends StatelessWidget {
+  const _PermissionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.granted,
+    required this.onRequest,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool granted;
+  final Future<bool> Function() onRequest;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(
+          icon,
+          color: granted ? AppColors.accent : AppColors.textSecondary,
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        granted
+            ? const Text(
+                'Granted',
+                style: TextStyle(
+                  color: AppColors.accent,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              )
+            : TextButton(
+                onPressed: onRequest,
+                child: const Text('Grant'),
+              ),
+      ],
+    );
+  }
+}

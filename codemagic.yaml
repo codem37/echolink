@@ -1,0 +1,31 @@
+workflows:
+  ios-unsigned:
+    name: EchoLink Unsigned iOS Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Run Flutter analyzer
+        script: |
+          flutter analyze --no-fatal-infos
+      - name: Run Flutter tests
+        script: |
+          flutter test
+      - name: Build unsigned iOS app
+        script: |
+          flutter build ios --release --no-codesign \
+            --dart-define=ECHOLINK_TURN_CREDENTIAL_URL=https://echolink-turn-worker.manohar100323.workers.dev/turn-credentials
+      - name: Package EchoLink-unsigned.ipa
+        script: |
+          rm -rf Payload EchoLink-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r EchoLink-unsigned.ipa Payload
+    artifacts:
+      - EchoLink-unsigned.ipa
