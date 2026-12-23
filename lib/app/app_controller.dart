@@ -104,9 +104,45 @@ class AppController extends ChangeNotifier {
       _diagnostics = _diagnostics.copyWith(bluetoothRouteActive: btActive);
       notifyListeners();
     };
-    _platformAudioService.onAudioInterrupted = (reason) {
-      _infoMessage = 'Audio interrupted ($reason).';
+    _platformAudioService.onAudioInterrupted = (event) async {
+      if (!(_isSharing || _isListening)) return;
+      if (event.isBegan) {
+        _webRtcService.handleInterruptionBegan(isTransmitter: _isSharing);
+        _infoMessage = 'Audio interrupted (${event.reason}).';
+        notifyListeners();
+        return;
+      }
+
+      var reactivated = event.reactivated;
+      if (event.shouldResume && !reactivated) {
+        reactivated = await _platformAudioService.reactivateAudioSession(
+          isTransmitter: _isSharing,
+        );
+      }
+      await _webRtcService.handleInterruptionEnded(
+        shouldResume: event.shouldResume,
+        sessionReactivated: reactivated,
+        isTransmitter: _isSharing,
+      );
+      if (event.shouldResume && reactivated) {
+        _infoMessage = 'Audio session resumed.';
+      }
       notifyListeners();
+    };
+    _platformAudioService.onAppLifecycleChanged = (state) async {
+      if (state == 'foreground' &&
+          (_isSharing || _isListening) &&
+          _diagnostics.audioInterrupted) {
+        final reactivated = await _platformAudioService.reactivateAudioSession(
+          isTransmitter: _isSharing,
+        );
+        await _webRtcService.handleInterruptionEnded(
+          shouldResume: reactivated,
+          sessionReactivated: reactivated,
+          isTransmitter: _isSharing,
+        );
+        notifyListeners();
+      }
     };
 
     _diagSub = _webRtcService.diagnosticsStream.listen((diag) {

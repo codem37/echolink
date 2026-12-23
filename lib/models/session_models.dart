@@ -15,6 +15,7 @@ enum WebRtcConnectionPhase {
   connecting,
   connected,
   reconnecting,
+  interrupted,
   failed,
 }
 
@@ -29,6 +30,8 @@ extension WebRtcConnectionPhaseLabel on WebRtcConnectionPhase {
         return 'Connected';
       case WebRtcConnectionPhase.reconnecting:
         return 'Reconnecting';
+      case WebRtcConnectionPhase.interrupted:
+        return 'Audio Interrupted';
       case WebRtcConnectionPhase.failed:
         return 'Failed';
     }
@@ -81,6 +84,7 @@ class ConnectionDiagnostics {
     required this.turnServersCount,
     required this.bluetoothRouteActive,
     required this.backgroundServiceActive,
+    this.audioInterrupted = false,
     this.lastError,
   });
 
@@ -94,6 +98,7 @@ class ConnectionDiagnostics {
         turnServersCount = 0,
         bluetoothRouteActive = false,
         backgroundServiceActive = false,
+        audioInterrupted = false,
         lastError = null;
 
   final WebRtcConnectionPhase phase;
@@ -105,6 +110,7 @@ class ConnectionDiagnostics {
   final int turnServersCount;
   final bool bluetoothRouteActive;
   final bool backgroundServiceActive;
+  final bool audioInterrupted;
   final String? lastError;
 
   ConnectionDiagnostics copyWith({
@@ -117,6 +123,7 @@ class ConnectionDiagnostics {
     int? turnServersCount,
     bool? bluetoothRouteActive,
     bool? backgroundServiceActive,
+    bool? audioInterrupted,
     String? lastError,
     bool clearError = false,
   }) {
@@ -131,6 +138,7 @@ class ConnectionDiagnostics {
       bluetoothRouteActive: bluetoothRouteActive ?? this.bluetoothRouteActive,
       backgroundServiceActive:
           backgroundServiceActive ?? this.backgroundServiceActive,
+      audioInterrupted: audioInterrupted ?? this.audioInterrupted,
       lastError: clearError ? null : (lastError ?? this.lastError),
     );
   }

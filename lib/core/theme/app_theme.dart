@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// EchoLink design tokens and Material 3 dark theme.
+/// EchoLink tri-color design tokens (#F0944F, #0D0D0D, #EFF0F3) and
+/// Material 3 dark theme for Android and iOS.
 class AppColors {
   AppColors._();
 
-  static const Color background = Color(0xFF080D18);
-  static const Color surface = Color(0xFF101C32);
-  static const Color surfaceElevated = Color(0xFF162540);
-  static const Color accent = Color(0xFF22C55E);
-  static const Color accentDim = Color(0xFF166534);
-  static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textSecondary = Color(0xFF94A3B8);
-  static const Color textMuted = Color(0xFF64748B);
-  static const Color border = Color(0xFF1E293B);
+  static const Color background = Color(0xFF0D0D0D);
+  static const Color surface = Color(0xFF161616);
+  static const Color surfaceElevated = Color(0xFF202020);
+  static const Color accent = Color(0xFFF0944F);
+  static const Color accentDim = Color(0xFFB36327);
+  static const Color textPrimary = Color(0xFFEFF0F3);
+  static const Color textSecondary = Color(0xFFB8BCC4);
+  static const Color textMuted = Color(0xFF7D828C);
+  static const Color border = Color(0xFF262626);
   static const Color danger = Color(0xFFEF4444);
   static const Color warning = Color(0xFFF59E0B);
 }
@@ -23,13 +24,13 @@ class AppTheme {
   static ThemeData get darkTheme {
     const colorScheme = ColorScheme.dark(
       primary: AppColors.accent,
-      onPrimary: Color(0xFF03150A),
+      onPrimary: AppColors.background,
       secondary: AppColors.accent,
-      onSecondary: Color(0xFF03150A),
+      onSecondary: AppColors.background,
       surface: AppColors.surface,
       onSurface: AppColors.textPrimary,
       error: AppColors.danger,
-      onError: Colors.white,
+      onError: AppColors.textPrimary,
     );
 
     return ThemeData(
@@ -84,7 +85,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.accent,
-          foregroundColor: const Color(0xFF04170B),
+          foregroundColor: AppColors.background,
           minimumSize: const Size.fromHeight(52),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),

@@ -37,8 +37,11 @@ class WebRtcAudioService {
   final List<RTCIceCandidate> _pendingRemoteCandidates = [];
   bool _remoteDescriptionSet = false;
   bool _localMuted = false;
+  bool _manualMicMuted = false;
+  bool _interruptionPausedMic = false;
   bool _speakerphoneOn = true;
   String? _lastHandledOfferSdp;
+  String? _activePairId;
   bool _restartingIce = false;
 
   final _diagnosticsController =
@@ -49,6 +52,8 @@ class WebRtcAudioService {
       _diagnosticsController.stream;
   ConnectionDiagnostics get currentDiagnostics => _diagnostics;
   bool get isLocalMuted => _localMuted;
+  bool get isManualMicMuted => _manualMicMuted;
+  bool get isInterruptionPausedMic => _interruptionPausedMic;
   bool get isSpeakerphoneOn => _speakerphoneOn;
   bool get isTurnEndpointConfigured => _turnService.isConfigured;
   TurnFetchDiagnostics get lastTurnDiagnostics => _turnService.lastDiagnostics;
@@ -140,6 +145,9 @@ class WebRtcAudioService {
     }
 
     await disposeSession();
+    _activePairId = pair.pairId;
+    _manualMicMuted = false;
+    _interruptionPausedMic = false;
 
     final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
 
@@ -279,7 +287,9 @@ class WebRtcAudioService {
     }
 
     await disposeSession();
+    _activePairId = session.pairId;
     _localMuted = false;
+    _interruptionPausedMic = false;
 
     final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
 
@@ -411,12 +421,199 @@ class WebRtcAudioService {
     });
   }
 
+  /// Person A: Explicitly mutes/unmutes local microphone without stopping the session.
+  void setManualMicMuted(bool muted) {
+    _manualMicMuted = muted;
+    final effectiveEnabled = !_manualMicMuted && !_interruptionPausedMic;
+    final tracks = _localStream?.getAudioTracks() ?? const [];
+    for (final track in tracks) {
+      track.enabled = effectiveEnabled;
+    }
+  }
+
+  /// Called when iOS/OS reports an audio interruption began (call, Siri, alarm).
+  /// Immediately pauses mic capture / playback while preserving manual mute state
+  /// and keeping Firebase pairing and signaling intact.
+  void handleInterruptionBegan({required bool isTransmitter}) {
+    _interruptionPausedMic = true;
+    if (isTransmitter) {
+      for (final track in _localStream?.getAudioTracks() ?? const []) {
+        track.enabled = false;
+      }
+    } else {
+      for (final track in _remoteStream?.getAudioTracks() ?? const []) {
+        track.enabled = false;
+      }
+    }
+    _updateDiagnostics(
+      _diagnostics.copyWith(
+        phase: WebRtcConnectionPhase.interrupted,
+        audioInterrupted: true,
+        lastError: 'Audio interrupted by system (call, Siri, or alarm).',
+      ),
+    );
+  }
+
+  /// Called when iOS/OS reports an audio interruption ended.
+  /// Restores microphone only when [shouldResume] and [sessionReactivated] are true
+  /// and the user had not manually muted the mic. Renegotiates WebRTC if needed.
+  Future<bool> handleInterruptionEnded({
+    required bool shouldResume,
+    required bool sessionReactivated,
+    required bool isTransmitter,
+  }) async {
+    if (!shouldResume) {
+      _interruptionPausedMic = true;
+      _updateDiagnostics(
+        _diagnostics.copyWith(
+          phase: WebRtcConnectionPhase.interrupted,
+          audioInterrupted: true,
+          lastError:
+              'Audio interruption ended without system resumption permission.',
+        ),
+      );
+      return false;
+    }
+
+    if (!sessionReactivated) {
+      _interruptionPausedMic = true;
+      _updateDiagnostics(
+        _diagnostics.copyWith(
+          phase: WebRtcConnectionPhase.failed,
+          audioInterrupted: true,
+          lastError:
+              'Unable to reactivate iOS audio session after interruption.',
+        ),
+      );
+      return false;
+    }
+
+    _interruptionPausedMic = false;
+    if (isTransmitter) {
+      final shouldEnableMic = !_manualMicMuted;
+      for (final track in _localStream?.getAudioTracks() ?? const []) {
+        track.enabled = shouldEnableMic;
+      }
+    } else {
+      final shouldEnablePlayback = !_localMuted;
+      for (final track in _remoteStream?.getAudioTracks() ?? const []) {
+        track.enabled = shouldEnablePlayback;
+      }
+      await _applySpeakerphoneRoute();
+    }
+
+    final pc = _peerConnection;
+    if (pc == null) {
+      _updateDiagnostics(
+        _diagnostics.copyWith(
+          phase: WebRtcConnectionPhase.disconnected,
+          audioInterrupted: false,
+          clearError: true,
+        ),
+      );
+      return true;
+    }
+
+    final connState = pc.connectionState;
+    if (connState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+      _updateDiagnostics(
+        _diagnostics.copyWith(
+          phase: WebRtcConnectionPhase.reconnecting,
+          audioInterrupted: false,
+          clearError: true,
+        ),
+      );
+      final db = _db;
+      if (isTransmitter &&
+          _activePairId != null &&
+          db != null &&
+          !_restartingIce) {
+        await _triggerIceRestart(
+          pc,
+          sessionRef: db.collection('sessions').doc(_activePairId),
+        );
+      }
+      return true;
+    }
+
+    final mediaFlowing = await _verifyMediaFlow(pc, isTransmitter: isTransmitter);
+    _updateDiagnostics(
+      _diagnostics.copyWith(
+        phase: mediaFlowing
+            ? WebRtcConnectionPhase.connected
+            : WebRtcConnectionPhase.reconnecting,
+        audioInterrupted: false,
+        clearError: true,
+      ),
+    );
+    return true;
+  }
+
+  Future<bool> _verifyMediaFlow(
+    RTCPeerConnection pc, {
+    required bool isTransmitter,
+  }) async {
+    try {
+      final stats = await pc.getStats();
+      final targetType = isTransmitter ? 'outbound-rtp' : 'inbound-rtp';
+      for (final report in stats) {
+        if (report.type == targetType) {
+          final bytesKey = isTransmitter ? 'bytesSent' : 'bytesReceived';
+          final raw = report.values[bytesKey];
+          final bytes = raw is num ? raw.toInt() : int.tryParse('$raw') ?? 0;
+          if (bytes > 0) return true;
+        }
+      }
+      // If stats haven't populated yet on an active connected PC, allow Connected.
+      return pc.connectionState ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+    } catch (_) {
+      return pc.connectionState ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+    }
+  }
+
+  Future<void> _triggerIceRestart(
+    RTCPeerConnection pc, {
+    required DocumentReference<Map<String, dynamic>> sessionRef,
+  }) async {
+    if (_restartingIce) return;
+    _restartingIce = true;
+    try {
+      await pc.restartIce();
+      final restartOffer = await pc.createOffer(<String, dynamic>{
+        'iceRestart': true,
+        'offerToReceiveAudio': false,
+        'offerToReceiveVideo': false,
+      });
+      await pc.setLocalDescription(restartOffer);
+      await sessionRef.update(<String, dynamic>{
+        'status': SessionStatus.reconnecting.name,
+        'offer': <String, dynamic>{
+          'sdp': restartOffer.sdp,
+          'type': restartOffer.type,
+        },
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {
+      _updateDiagnostics(
+        _diagnostics.copyWith(
+          phase: WebRtcConnectionPhase.failed,
+          lastError: 'ICE restart failed. Stop and start sharing again.',
+        ),
+      );
+    } finally {
+      _restartingIce = false;
+    }
+  }
+
   /// Person B: Mutes or unmutes local audio playback without affecting Person A.
   void setLocalPlaybackMuted(bool muted) {
     _localMuted = muted;
+    final effectiveEnabled = !muted && !_interruptionPausedMic;
     final tracks = _remoteStream?.getAudioTracks() ?? const [];
     for (final track in tracks) {
-      track.enabled = !muted;
+      track.enabled = effectiveEnabled;
     }
   }
 
@@ -503,6 +700,9 @@ class WebRtcAudioService {
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
     _lastHandledOfferSdp = null;
+    _activePairId = null;
+    _manualMicMuted = false;
+    _interruptionPausedMic = false;
     _restartingIce = false;
     _updateDiagnostics(
       ConnectionDiagnostics.initial().copyWith(
@@ -542,33 +742,7 @@ class WebRtcAudioService {
       if (state == RTCIceConnectionState.RTCIceConnectionStateFailed &&
           isTransmitter &&
           !_restartingIce) {
-        _restartingIce = true;
-        try {
-          await pc.restartIce();
-          final restartOffer = await pc.createOffer(<String, dynamic>{
-            'iceRestart': true,
-            'offerToReceiveAudio': false,
-            'offerToReceiveVideo': false,
-          });
-          await pc.setLocalDescription(restartOffer);
-          await sessionRef.update(<String, dynamic>{
-            'status': SessionStatus.reconnecting.name,
-            'offer': <String, dynamic>{
-              'sdp': restartOffer.sdp,
-              'type': restartOffer.type,
-            },
-            'lastUpdatedAt': FieldValue.serverTimestamp(),
-          });
-        } catch (_) {
-          _updateDiagnostics(
-            _diagnostics.copyWith(
-              phase: WebRtcConnectionPhase.failed,
-              lastError: 'ICE restart failed. Stop and start sharing again.',
-            ),
-          );
-        } finally {
-          _restartingIce = false;
-        }
+        await _triggerIceRestart(pc, sessionRef: sessionRef);
       }
     };
 

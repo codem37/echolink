@@ -349,6 +349,64 @@ void main() {
     expect(stunOnly['iceTransportPolicy'], 'all');
     expect((stunOnly['iceServers'] as List).length, 1);
   });
+
+  test('WebRtcAudioService handles audio interruption transitions, manual mute preservation, and recovery failures', () async {
+    final service = WebRtcAudioService();
+
+    // 1. Interruption began sets Audio Interrupted diagnostics and pauses mic
+    service.setManualMicMuted(true);
+    service.handleInterruptionBegan(isTransmitter: true);
+    expect(service.currentDiagnostics.phase, WebRtcConnectionPhase.interrupted);
+    expect(service.currentDiagnostics.phase.label, 'Audio Interrupted');
+    expect(service.currentDiagnostics.audioInterrupted, isTrue);
+    expect(service.isInterruptionPausedMic, isTrue);
+    expect(service.isManualMicMuted, isTrue);
+
+    // 2. Interruption ended with shouldResume=false keeps mic paused & interrupted
+    final denied = await service.handleInterruptionEnded(
+      shouldResume: false,
+      sessionReactivated: false,
+      isTransmitter: true,
+    );
+    expect(denied, isFalse);
+    expect(service.currentDiagnostics.phase, WebRtcConnectionPhase.interrupted);
+    expect(service.isInterruptionPausedMic, isTrue);
+
+    // 3. Interruption ended with sessionReactivated=false transitions to failed
+    final failedReactivate = await service.handleInterruptionEnded(
+      shouldResume: true,
+      sessionReactivated: false,
+      isTransmitter: true,
+    );
+    expect(failedReactivate, isFalse);
+    expect(service.currentDiagnostics.phase, WebRtcConnectionPhase.failed);
+    expect(service.isInterruptionPausedMic, isTrue);
+
+    // 4. Interruption ended with shouldResume=true & sessionReactivated=true clears
+    // interruption pause while preserving manual mute state
+    final resumed = await service.handleInterruptionEnded(
+      shouldResume: true,
+      sessionReactivated: true,
+      isTransmitter: true,
+    );
+    expect(resumed, isTrue);
+    expect(service.currentDiagnostics.audioInterrupted, isFalse);
+    expect(service.isInterruptionPausedMic, isFalse);
+    expect(service.isManualMicMuted, isTrue);
+
+    // 5. Listener interruption & recovery
+    service.setLocalPlaybackMuted(true);
+    service.handleInterruptionBegan(isTransmitter: false);
+    expect(service.currentDiagnostics.phase, WebRtcConnectionPhase.interrupted);
+    final listenerResumed = await service.handleInterruptionEnded(
+      shouldResume: true,
+      sessionReactivated: true,
+      isTransmitter: false,
+    );
+    expect(listenerResumed, isTrue);
+    expect(service.isLocalMuted, isTrue);
+    expect(service.currentDiagnostics.audioInterrupted, isFalse);
+  });
 }
 
 class _FakeHttpClient implements HttpClient {

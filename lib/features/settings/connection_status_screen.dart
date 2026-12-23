@@ -32,6 +32,10 @@ class ConnectionStatusScreen extends StatelessWidget {
         phaseColor = AppColors.warning;
         phaseBadge = 'RECONNECTING';
         break;
+      case WebRtcConnectionPhase.interrupted:
+        phaseColor = AppColors.warning;
+        phaseBadge = 'AUDIO INTERRUPTED';
+        break;
       case WebRtcConnectionPhase.failed:
         phaseColor = AppColors.danger;
         phaseBadge = 'CONNECTION FAILED';

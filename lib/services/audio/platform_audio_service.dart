@@ -17,6 +17,21 @@ class EchoPermissionStatus {
   final bool bluetoothGranted;
 }
 
+/// Structured iOS/OS audio interruption event.
+class AudioInterruptionEvent {
+  const AudioInterruptionEvent({
+    required this.isBegan,
+    required this.shouldResume,
+    required this.reactivated,
+    required this.reason,
+  });
+
+  final bool isBegan;
+  final bool shouldResume;
+  final bool reactivated;
+  final String reason;
+}
+
 /// Coordinates runtime permissions, Android foreground microphone service,
 /// and iOS AVAudioSession configuration via a native MethodChannel.
 class PlatformAudioService {
@@ -24,7 +39,8 @@ class PlatformAudioService {
 
   VoidCallback? onNotificationStopRequested;
   void Function(bool bluetoothActive)? onAudioRouteChanged;
-  void Function(String reason)? onAudioInterrupted;
+  void Function(AudioInterruptionEvent event)? onAudioInterrupted;
+  void Function(String state)? onAppLifecycleChanged;
 
   void initializeHandlers() {
     _channel.setMethodCallHandler((call) async {
@@ -39,8 +55,24 @@ class PlatformAudioService {
           break;
         case 'onAudioInterrupted':
           final args = call.arguments as Map<dynamic, dynamic>?;
+          final type = args?['type'] as String?;
           final reason = args?['reason'] as String? ?? 'interrupted';
-          onAudioInterrupted?.call(reason);
+          final isBegan = type == 'began' || reason == 'began';
+          final shouldResume = args?['shouldResume'] as bool? ?? false;
+          final reactivated = args?['reactivated'] as bool? ?? false;
+          onAudioInterrupted?.call(
+            AudioInterruptionEvent(
+              isBegan: isBegan,
+              shouldResume: shouldResume,
+              reactivated: reactivated,
+              reason: reason,
+            ),
+          );
+          break;
+        case 'onAppLifecycleChanged':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final state = args?['state'] as String? ?? 'foreground';
+          onAppLifecycleChanged?.call(state);
           break;
       }
     });
@@ -113,6 +145,22 @@ class PlatformAudioService {
     if (kIsWeb) return false;
     try {
       final result = await _channel.invokeMethod<bool>('startListenerSession');
+      return result ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Reactivates iOS AVAudioSession after an interruption or foreground return.
+  Future<bool> reactivateAudioSession({required bool isTransmitter}) async {
+    if (kIsWeb) return false;
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'reactivateAudioSession',
+        <String, dynamic>{'isTransmitter': isTransmitter},
+      );
       return result ?? false;
     } on MissingPluginException {
       return false;

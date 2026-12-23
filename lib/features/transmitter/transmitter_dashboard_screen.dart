@@ -130,7 +130,11 @@ class TransmitterDashboardScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 20),
                       Text(
-                        sharing ? 'Microphone Active' : 'Microphone Stopped',
+                        sharing
+                            ? (phase == WebRtcConnectionPhase.interrupted
+                                ? 'Audio Interrupted'
+                                : 'Microphone Active')
+                            : 'Microphone Stopped',
                         style: const TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.w800,
@@ -139,7 +143,9 @@ class TransmitterDashboardScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       Text(
                         sharing
-                            ? 'Live audio is streaming to $partnerName. A persistent notification is active while sharing.'
+                            ? (phase == WebRtcConnectionPhase.interrupted
+                                ? 'Microphone is paused during a system call, Siri, or alarm.'
+                                : 'Live audio is streaming to $partnerName. Only you can stop sharing.')
                             : 'Only you can start microphone sharing. $partnerName cannot activate your microphone remotely.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
@@ -148,7 +154,10 @@ class TransmitterDashboardScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 24),
-                      AudioWaveformVisualizer(active: sharing),
+                      AudioWaveformVisualizer(
+                        active: sharing &&
+                            phase != WebRtcConnectionPhase.interrupted,
+                      ),
                       const SizedBox(height: 26),
                       if (controller.errorMessage != null) ...[
                         Text(
