@@ -49,15 +49,36 @@ workflows:
           echo "Found Frameworks/plugins:"
           echo "$LISTING" | grep "Payload/Runner.app/Frameworks/" || true
 
-          # 3. Confirm no distribution signing or provisioning profile is present
-          if echo "$LISTING" | grep -q "embedded.mobileprovision"; then
-            echo "ERROR: Unexpected embedded.mobileprovision found in unsigned IPA."
+          # 3. Reject app-level provisioning profile or app-level _CodeSignature only
+          #    (preserve nested _CodeSignature folders inside embedded frameworks/plugins)
+          if echo "$LISTING" | grep -Eq "(^|[[:space:]])Payload/Runner\.app/embedded\.mobileprovision$"; then
+            echo "ERROR: Unexpected Payload/Runner.app/embedded.mobileprovision found."
             exit 1
           fi
-          if echo "$LISTING" | grep -q "_CodeSignature/"; then
-            echo "ERROR: Unexpected _CodeSignature found in unsigned IPA."
+          if echo "$LISTING" | grep -Eq "(^|[[:space:]])Payload/Runner\.app/_CodeSignature/"; then
+            echo "ERROR: Unexpected app-level Payload/Runner.app/_CodeSignature/ found."
             exit 1
           fi
-          echo "Unsigned IPA validation passed."
+
+          # 4. Inspect main Runner.app with macOS codesign to verify it is genuinely unsigned
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          unzip -q "$IPA_PATH" -d "$TMP_DIR"
+
+          set +e
+          CODESIGN_OUT=$(codesign -dvv "$TMP_DIR/Payload/Runner.app" 2>&1)
+          CODESIGN_RC=$?
+          set -e
+          echo "$CODESIGN_OUT"
+
+          if [ "$CODESIGN_RC" -eq 0 ]; then
+            echo "ERROR: Payload/Runner.app is already signed."
+            exit 1
+          fi
+          if ! echo "$CODESIGN_OUT" | grep -qi "code object is not signed at all"; then
+            echo "ERROR: codesign failed with an unexpected error (not cleanly unsigned)."
+            exit 1
+          fi
+          echo "Unsigned IPA validation passed (main app is genuinely unsigned; nested framework signatures preserved)."
     artifacts:
       - build/ios/ipa/*.ipa
