@@ -1,6 +1,6 @@
 workflows:
-  ios-unsigned:
-    name: EchoLink Unsigned iOS Build
+  ios-unsigned-sideload:
+    name: EchoLink Unsigned iOS IPA (Sideloadly)
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
@@ -17,15 +17,47 @@ workflows:
       - name: Run Flutter tests
         script: |
           flutter test
-      - name: Build unsigned iOS app
+      - name: Install CocoaPods dependencies
         script: |
-          flutter build ios --release --no-codesign \
+          find . -name "Podfile" -execdir pod install \;
+      - name: Build unsigned release IPA
+        script: |
+          flutter build ipa --release --no-codesign \
             --dart-define=ECHOLINK_TURN_CREDENTIAL_URL=https://echolink-turn-worker.manohar100323.workers.dev/turn-credentials
-      - name: Package EchoLink-unsigned.ipa
+          test -d build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          if ! ls build/ios/ipa/*.ipa >/dev/null 2>&1; then
+            rm -rf Payload
+            mkdir -p build/ios/ipa Payload
+            cp -R build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app Payload/
+            zip -r -y build/ios/ipa/EchoLink-unsigned.ipa Payload
+          fi
+      - name: Validate unsigned IPA structure and integrity
         script: |
-          rm -rf Payload EchoLink-unsigned.ipa
-          mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -r EchoLink-unsigned.ipa Payload
+          set -euo pipefail
+          IPA_PATH=$(ls build/ios/ipa/*.ipa | head -n 1)
+          test -f "$IPA_PATH"
+          echo "Validating $IPA_PATH"
+
+          # 1. ZIP integrity check
+          unzip -t "$IPA_PATH"
+
+          # 2. Verify required Payload, Info.plist, Flutter.framework, App.framework, and plugins
+          LISTING=$(unzip -l "$IPA_PATH")
+          echo "$LISTING" | grep -q "Payload/Runner.app/Info.plist"
+          echo "$LISTING" | grep -q "Payload/Runner.app/Frameworks/Flutter.framework/"
+          echo "$LISTING" | grep -q "Payload/Runner.app/Frameworks/App.framework/"
+          echo "Found Frameworks/plugins:"
+          echo "$LISTING" | grep "Payload/Runner.app/Frameworks/" || true
+
+          # 3. Confirm no distribution signing or provisioning profile is present
+          if echo "$LISTING" | grep -q "embedded.mobileprovision"; then
+            echo "ERROR: Unexpected embedded.mobileprovision found in unsigned IPA."
+            exit 1
+          fi
+          if echo "$LISTING" | grep -q "_CodeSignature/"; then
+            echo "ERROR: Unexpected _CodeSignature found in unsigned IPA."
+            exit 1
+          fi
+          echo "Unsigned IPA validation passed."
     artifacts:
-      - EchoLink-unsigned.ipa
+      - build/ios/ipa/*.ipa
