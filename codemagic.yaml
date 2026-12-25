@@ -1,4 +1,48 @@
 workflows:
+  ios-testflight:
+    name: EchoLink iOS TestFlight (App Store Connect)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: echolink_app_store_connect
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.echolink.app.echolink
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Run Flutter analyzer
+        script: |
+          flutter analyze --no-fatal-infos
+      - name: Run Flutter tests
+        script: |
+          flutter test
+      - name: Install CocoaPods dependencies
+        script: |
+          find . -name "Podfile" -execdir pod install \;
+      - name: Set up code signing settings on Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Build signed IPA for TestFlight
+        script: |
+          flutter build ipa --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=ECHOLINK_TURN_CREDENTIAL_URL=https://echolink-turn-worker.manohar100323.workers.dev/turn-credentials \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
   ios-unsigned-sideload:
     name: EchoLink Unsigned iOS IPA (Sideloadly)
     max_build_duration: 60

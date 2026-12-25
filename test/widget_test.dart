@@ -2,12 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 import 'package:echolink/app/app_controller.dart';
 import 'package:echolink/app/echolink_app.dart';
 import 'package:echolink/core/config/webrtc_config.dart';
+import 'package:echolink/core/theme/app_theme.dart';
+import 'package:echolink/features/transmitter/transmitter_dashboard_screen.dart';
+import 'package:echolink/models/app_user.dart';
 import 'package:echolink/models/pairing_models.dart';
 import 'package:echolink/models/session_models.dart';
 import 'package:echolink/models/turn_quota_status.dart';
@@ -407,6 +412,126 @@ void main() {
     expect(service.isLocalMuted, isTrue);
     expect(service.currentDiagnostics.audioInterrupted, isFalse);
   });
+
+  testWidgets(
+      'TransmitterDashboardScreen renders Android GPS controls without infinite width or overflow',
+      (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    final controller = _TestTransmitterController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(360, 780)),
+        child: SizedBox(
+          width: 360,
+          height: 780,
+          child: ChangeNotifierProvider<AppController>.value(
+            value: controller,
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const TransmitterDashboardScreen(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    final shareGpsFinder = find.text('Share GPS');
+    final deleteFinder = find.text('Delete');
+    expect(shareGpsFinder, findsOneWidget);
+    expect(deleteFinder, findsOneWidget);
+
+    await tester.ensureVisible(shareGpsFinder);
+    await tester.tap(shareGpsFinder);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(controller.startGpsCalls, 1);
+    expect(find.text('Stop GPS'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Stop GPS'));
+    await tester.tap(find.text('Stop GPS'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(controller.stopGpsCalls, 1);
+    expect(find.text('Share GPS'), findsOneWidget);
+
+    await tester.ensureVisible(deleteFinder);
+    await tester.tap(deleteFinder);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(controller.deleteGpsCalls, 1);
+    expect(find.textContaining('Last upload:'), findsOneWidget);
+    expect(find.textContaining('Pending:'), findsOneWidget);
+  });
+}
+
+class _TestTransmitterController extends AppController {
+  _TestTransmitterController()
+      : super(
+          authService: LocalPreviewAuthService(),
+          pairingService: LocalPreviewPairingService(),
+          webRtcService: WebRtcAudioService(),
+          platformAudioService: PlatformAudioService(),
+          firebaseConfigured: true,
+        );
+
+  bool _tracking = false;
+  int startGpsCalls = 0;
+  int stopGpsCalls = 0;
+  int deleteGpsCalls = 0;
+
+  @override
+  AppUser? get user => const AppUser(
+        uid: 'uid-a',
+        email: 'alice@example.com',
+        displayName: 'Alice',
+        emailVerified: true,
+      );
+
+  @override
+  PairConnection? get activePair => PairConnection(
+        pairId: 'pair-1',
+        memberUids: const ['uid-a', 'uid-b'],
+        transmitterUid: 'uid-a',
+        listenerUid: 'uid-b',
+        transmitterName: 'Alice',
+        listenerName: 'Bob',
+        status: 'active',
+        createdAt: DateTime(2026, 1, 1),
+      );
+
+  @override
+  bool get isLocationSharing => _tracking;
+
+  @override
+  Future<bool> startLocationSharing() async {
+    startGpsCalls++;
+    _tracking = true;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<void> stopLocationSharing() async {
+    stopGpsCalls++;
+    _tracking = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> deleteLocationHistory() async {
+    deleteGpsCalls++;
+    _tracking = false;
+    notifyListeners();
+    return true;
+  }
 }
 
 class _FakeHttpClient implements HttpClient {

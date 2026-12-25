@@ -11,7 +11,19 @@ TURN_CREDENTIAL_TTL_SECONDS = "3600"
 ANALYTICS_SYNC_INTERVAL_MINUTES = "5"
 ANALYTICS_STALE_MAX_MINUTES = "15"
 
-# Periodic 5-minute Cloudflare TURN Analytics sync
+# D1 Free-Tier Protection & Retention Configuration
+D1_DAILY_WRITE_LIMIT = "100000"
+D1_DAILY_READ_LIMIT = "5000000"
+D1_STORAGE_LIMIT_BYTES = "500000000"
+D1_WARNING_PCT = "70"
+D1_CRITICAL_PCT = "85"
+D1_STOP_HISTORY_PCT = "95"
+LOCATION_RETENTION_DAYS = "30"
+D1_RETENTION_BATCH_SIZE = "500"
+D1_RETENTION_MAX_BATCHES = "40"
+PAIR_AUTH_CACHE_SECONDS = "30"
+
+# Periodic 5-minute Cloudflare TURN Analytics sync & D1 retention cleanup
 [triggers]
 crons = ["*/5 * * * *"]
 
@@ -23,6 +35,13 @@ class_name = "TurnQuotaCoordinator"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TurnQuotaCoordinator"]
+
+# Cloudflare D1 database for GPS current-location & 30-day history
+[[d1_databases]]
+binding = "LOCATION_DB"
+database_name = "echolink-location-db"
+database_id = "baa316d2-764c-4e7a-a982-0a71af9a2063"
+migrations_dir = "migrations"
 
 # Set encrypted secrets via Wrangler (never commit them):
 #   npx wrangler secret put TURN_KEY_ID

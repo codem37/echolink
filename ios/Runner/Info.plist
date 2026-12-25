@@ -28,11 +28,16 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>EchoLink uses your microphone only when you explicitly tap Start Sharing to stream live audio to your paired partner.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>EchoLink uses your location only when you tap Share GPS to send live coordinates to your paired partner.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Allow Always access so EchoLink can continue sharing your live location when the screen is locked or you switch apps.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>EchoLink uses Bluetooth audio to route live audio to your connected headset.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

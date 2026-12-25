@@ -6,6 +6,12 @@
  *   POST /turn-credentials  -> Atomic quota check + short-lived Cloudflare TURN credentials
  */
 
+import { extractBearerToken, verifyFirebaseIdToken } from './auth';
+import {
+  cleanupExpiredLocations,
+  getAccountD1QuotaSnapshot,
+} from './d1_repository';
+import { getD1QuotaConfig, handleLocationRoute } from './location_routes';
 import {
   evaluateQuotaStatus,
   getMonthKeyUtc,
@@ -17,6 +23,7 @@ import {
 
 export interface Env {
   TURN_QUOTA: DurableObjectNamespace;
+  LOCATION_DB: D1Database;
   TURN_KEY_ID: string;
   TURN_KEY_API_TOKEN: string;
   CLOUDFLARE_ACCOUNT_ID: string;
@@ -28,6 +35,16 @@ export interface Env {
   TURN_CREDENTIAL_TTL_SECONDS?: string;
   ANALYTICS_SYNC_INTERVAL_MINUTES?: string;
   ANALYTICS_STALE_MAX_MINUTES?: string;
+  D1_DAILY_WRITE_LIMIT?: string;
+  D1_DAILY_READ_LIMIT?: string;
+  D1_STORAGE_LIMIT_BYTES?: string;
+  D1_WARNING_PCT?: string;
+  D1_CRITICAL_PCT?: string;
+  D1_STOP_HISTORY_PCT?: string;
+  LOCATION_RETENTION_DAYS?: string;
+  D1_RETENTION_BATCH_SIZE?: string;
+  D1_RETENTION_MAX_BATCHES?: string;
+  PAIR_AUTH_CACHE_SECONDS?: string;
 }
 
 interface IssuedCredentialRecord {
@@ -41,26 +58,6 @@ interface StoredQuotaState {
   usage: TurnUsageSnapshot;
   issuedCredentials: IssuedCredentialRecord[];
 }
-
-interface JwtHeader {
-  alg?: string;
-  kid?: string;
-}
-
-interface FirebaseJwtPayload {
-  aud?: string;
-  iss?: string;
-  sub?: string;
-  exp?: number;
-  iat?: number;
-}
-
-interface JwkResponse {
-  keys: Array<JsonWebKey & { kid?: string }>;
-}
-
-const GOOGLE_JWKS_URL =
-  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
@@ -80,7 +77,11 @@ export default {
     }
 
     const url = new URL(request.url);
-    if (url.pathname !== '/turn-status' && url.pathname !== '/turn-credentials') {
+    const isTurnRoute =
+      url.pathname === '/turn-status' || url.pathname === '/turn-credentials';
+    const isLocationRoute = url.pathname.startsWith('/location/');
+
+    if (!isTurnRoute && !isLocationRoute) {
       return jsonResponse({ error: 'Not found' }, 404);
     }
 
@@ -91,10 +92,7 @@ export default {
       return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405);
     }
 
-    const authHeader = request.headers.get('Authorization') ?? '';
-    const token = authHeader.startsWith('Bearer ')
-      ? authHeader.slice('Bearer '.length).trim()
-      : '';
+    const token = extractBearerToken(request);
     if (!token) {
       return jsonResponse({ error: 'Missing Firebase Bearer token.' }, 401);
     }
@@ -105,6 +103,16 @@ export default {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Invalid token';
       return jsonResponse({ error: `Unauthorized: ${message}` }, 401);
+    }
+
+    if (isLocationRoute) {
+      return handleLocationRoute({
+        request,
+        env,
+        uid,
+        idToken: token,
+        corsHeaders: corsHeaders(),
+      });
     }
 
     if (isRateLimited(uid)) {
@@ -140,6 +148,43 @@ export default {
     const id = env.TURN_QUOTA.idFromName('global-turn-quota');
     const stub = env.TURN_QUOTA.get(id);
     await stub.fetch('https://quota/sync', { method: 'POST' });
+
+    // Run 30-day D1 retention cleanup in controlled daily batches (02:00-02:04 UTC)
+    // instead of every 5 minutes alongside TURN analytics.
+    const nowUtc = new Date();
+    const isDailyCleanupWindow =
+      nowUtc.getUTCHours() === 2 && nowUtc.getUTCMinutes() < 5;
+    if (env.LOCATION_DB && isDailyCleanupWindow) {
+      const quotaConfig = getD1QuotaConfig(env);
+      const snap = await getAccountD1QuotaSnapshot({
+        accountId: env.CLOUDFLARE_ACCOUNT_ID,
+        analyticsToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN,
+        config: quotaConfig,
+        forceRefresh: true,
+      });
+      if (snap.retentionCleanupAllowed) {
+        // Run up to D1_RETENTION_MAX_BATCHES (default 40 x 500 = 20,000 rows/day),
+        // stopping early if fewer expired rows remain or daily writes hit 95%.
+        let estimatedWritten = snap.accountRowsWrittenToday;
+        const maxWrites =
+          (quotaConfig.dailyWriteLimit * quotaConfig.stopHistoryPct) / 100;
+        for (let i = 0; i < quotaConfig.retentionMaxBatches; i++) {
+          if (estimatedWritten >= maxWrites) break;
+          const res = await cleanupExpiredLocations(
+            env.LOCATION_DB,
+            quotaConfig.retentionDays,
+            quotaConfig.retentionBatchSize,
+          );
+          estimatedWritten += res.deletedRowsWritten;
+          if (
+            res.deletedRowsWritten === 0 ||
+            res.rowsDeletedEstimate < quotaConfig.retentionBatchSize
+          ) {
+            break;
+          }
+        }
+      }
+    }
   },
 };
 
@@ -528,108 +573,10 @@ function isRateLimited(uid: string): boolean {
   return false;
 }
 
-async function verifyFirebaseIdToken(
-  token: string,
-  projectId: string,
-): Promise<string> {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Malformed JWT');
-  }
-  const [encodedHeader, encodedPayload, encodedSig] = parts;
-
-  const header = JSON.parse(decodeBase64UrlToString(encodedHeader)) as JwtHeader;
-  const payload = JSON.parse(
-    decodeBase64UrlToString(encodedPayload),
-  ) as FirebaseJwtPayload;
-
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported JWT algorithm or missing kid');
-  }
-
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (payload.aud !== projectId) {
-    throw new Error('Token audience mismatch');
-  }
-  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
-    throw new Error('Token issuer mismatch');
-  }
-  if (!payload.sub || typeof payload.sub !== 'string') {
-    throw new Error('Missing subject UID');
-  }
-  if (!payload.exp || payload.exp <= nowSeconds) {
-    throw new Error('Token expired');
-  }
-  if (payload.iat && payload.iat > nowSeconds + 300) {
-    throw new Error('Token issued in the future');
-  }
-
-  const jwk = await fetchGoogleJwk(header.kid);
-  if (!jwk) {
-    throw new Error('Signing key not found');
-  }
-
-  const key = await crypto.subtle.importKey(
-    'jwk',
-    jwk,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-
-  const signingInput = new TextEncoder().encode(
-    `${encodedHeader}.${encodedPayload}`,
-  );
-  const signature = decodeBase64UrlToBytes(encodedSig);
-  const valid = await crypto.subtle.verify(
-    'RSASSA-PKCS1-v1_5',
-    key,
-    signature,
-    signingInput,
-  );
-  if (!valid) {
-    throw new Error('Invalid JWT signature');
-  }
-
-  return payload.sub;
-}
-
-async function fetchGoogleJwk(
-  kid: string,
-): Promise<(JsonWebKey & { kid?: string }) | undefined> {
-  const cache = caches.default;
-  const cacheReq = new Request(GOOGLE_JWKS_URL);
-  let res = await cache.match(cacheReq);
-  if (!res) {
-    res = await fetch(GOOGLE_JWKS_URL);
-    if (!res.ok) {
-      throw new Error('Unable to fetch Firebase public keys');
-    }
-    await cache.put(cacheReq, res.clone());
-  }
-  const jwks = (await res.json()) as JwkResponse;
-  return jwks.keys.find((k) => k.kid === kid);
-}
-
-function decodeBase64UrlToString(input: string): string {
-  return new TextDecoder().decode(decodeBase64UrlToBytes(input));
-}
-
-function decodeBase64UrlToBytes(input: string): Uint8Array {
-  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 function corsHeaders(): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   };
 }

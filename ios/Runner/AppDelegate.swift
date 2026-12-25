@@ -1,10 +1,15 @@
 import AVFoundation
+import CoreLocation
 import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
   private var audioChannel: FlutterMethodChannel?
+  private var locationChannel: FlutterMethodChannel?
+  private var locationManager: CLLocationManager?
+  private var isLocationSharingActive = false
+  private var pendingLocationPermissionResult: FlutterResult?
   /// Tracks the active EchoLink role (`true` = Person A transmitter, `false` = Person B listener, `nil` = idle).
   private var activeRoleIsTransmitter: Bool?
 
@@ -38,6 +43,11 @@ import UIKit
         default:
           result(FlutterMethodNotImplemented)
         }
+      }
+
+      locationChannel = FlutterMethodChannel(name: "com.echolink.app/location", binaryMessenger: messenger)
+      locationChannel?.setMethodCallHandler { [weak self] call, result in
+        self?.handleLocationMethodCall(call, result: result)
       }
     }
   }
@@ -214,6 +224,130 @@ import UIKit
       arguments: [
         "bluetoothActive": btActive,
         "reason": reason,
+      ]
+    )
+  }
+
+  // MARK: - Core Location Background Sharing
+
+  private func ensureLocationManager() -> CLLocationManager {
+    if let existing = locationManager {
+      return existing
+    }
+    let manager = CLLocationManager()
+    manager.delegate = self
+    manager.desiredAccuracy = kCLLocationAccuracyBest
+    manager.distanceFilter = 10
+    manager.pausesLocationUpdatesAutomatically = false
+    locationManager = manager
+    return manager
+  }
+
+  private func currentLocationPermissionMap(_ manager: CLLocationManager) -> [String: Any] {
+    let status: CLAuthorizationStatus
+    if #available(iOS 14.0, *) {
+      status = manager.authorizationStatus
+    } else {
+      status = CLLocationManager.authorizationStatus()
+    }
+    let fg = (status == .authorizedWhenInUse || status == .authorizedAlways)
+    let bg = (status == .authorizedAlways)
+    return [
+      "serviceEnabled": CLLocationManager.locationServicesEnabled(),
+      "foregroundGranted": fg,
+      "backgroundGranted": bg,
+    ]
+  }
+
+  private func handleLocationMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let manager = ensureLocationManager()
+    switch call.method {
+    case "checkLocationPermissions":
+      result(currentLocationPermissionMap(manager))
+
+    case "requestLocationPermissions":
+      let status: CLAuthorizationStatus
+      if #available(iOS 14.0, *) {
+        status = manager.authorizationStatus
+      } else {
+        status = CLLocationManager.authorizationStatus()
+      }
+      if status == .authorizedAlways || status == .denied || status == .restricted {
+        result(currentLocationPermissionMap(manager))
+        return
+      }
+      pendingLocationPermissionResult = result
+      if status == .notDetermined {
+        manager.requestWhenInUseAuthorization()
+      } else if status == .authorizedWhenInUse {
+        manager.requestAlwaysAuthorization()
+        // Resolve immediately; iOS may defer or suppress the Always prompt until later.
+        pendingLocationPermissionResult = nil
+        result(currentLocationPermissionMap(manager))
+      }
+
+    case "startLocationSharing":
+      let status: CLAuthorizationStatus
+      if #available(iOS 14.0, *) {
+        status = manager.authorizationStatus
+      } else {
+        status = CLLocationManager.authorizationStatus()
+      }
+      guard status == .authorizedWhenInUse || status == .authorizedAlways else {
+        result(false)
+        return
+      }
+      manager.desiredAccuracy = kCLLocationAccuracyBest
+      manager.distanceFilter = 10
+      manager.pausesLocationUpdatesAutomatically = false
+      manager.allowsBackgroundLocationUpdates = true
+      manager.showsBackgroundLocationIndicator = true
+      isLocationSharingActive = true
+      manager.startUpdatingLocation()
+      result(true)
+
+    case "stopLocationSharing":
+      isLocationSharingActive = false
+      manager.stopUpdatingLocation()
+      manager.allowsBackgroundLocationUpdates = false
+      result(true)
+
+    case "getLocationServiceState":
+      result([
+        "isSharing": isLocationSharingActive,
+      ])
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    let status: CLAuthorizationStatus
+    if #available(iOS 14.0, *) {
+      status = manager.authorizationStatus
+    } else {
+      status = CLLocationManager.authorizationStatus()
+    }
+    if let pending = pendingLocationPermissionResult, status != .notDetermined {
+      pendingLocationPermissionResult = nil
+      pending(currentLocationPermissionMap(manager))
+    }
+    if isLocationSharingActive {
+      manager.allowsBackgroundLocationUpdates = (status == .authorizedWhenInUse || status == .authorizedAlways)
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard isLocationSharingActive, let latest = locations.last else { return }
+    guard latest.horizontalAccuracy >= 0 else { return }
+    locationChannel?.invokeMethod(
+      "onNativeLocation",
+      arguments: [
+        "latitude": latest.coordinate.latitude,
+        "longitude": latest.coordinate.longitude,
+        "accuracy": latest.horizontalAccuracy,
+        "recordedAtMs": Int64(latest.timestamp.timeIntervalSince1970 * 1000.0),
       ]
     )
   }

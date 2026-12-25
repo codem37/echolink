@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -86,15 +87,18 @@ class TransmitterDashboardScreen extends StatelessWidget {
                     color: AppColors.accent,
                     icon: Icons.mic_rounded,
                   ),
-                  StatusPill(
-                    label: sharing
-                        ? phase.label.toUpperCase()
-                        : 'PAIRED · $partnerName',
-                    color: peerConnected
-                        ? AppColors.accent
-                        : (sharing
-                            ? AppColors.warning
-                            : AppColors.textSecondary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: StatusPill(
+                      label: sharing
+                          ? phase.label.toUpperCase()
+                          : 'PAIRED · $partnerName',
+                      color: peerConnected
+                          ? AppColors.accent
+                          : (sharing
+                              ? AppColors.warning
+                              : AppColors.textSecondary),
+                    ),
                   ),
                 ],
               ),
@@ -198,6 +202,173 @@ class TransmitterDashboardScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
+              if (defaultTargetPlatform == TargetPlatform.android ||
+                  defaultTargetPlatform == TargetPlatform.iOS) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            StatusPill(
+                              label: controller.isLocationSharing
+                                  ? 'GPS SHARING · ADAPTIVE'
+                                  : 'GPS STOPPED',
+                              color: controller.isLocationSharing
+                                  ? AppColors.accent
+                                  : AppColors.textSecondary,
+                              icon: Icons.location_on_outlined,
+                            ),
+                            Text(
+                              'Pending: ${controller.pendingLocationCount}',
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        if (controller.lastLocationRecord != null) ...[
+                          Text(
+                            'Last fix: ${controller.lastLocationRecord!.latitude.toStringAsFixed(5)}, '
+                            '${controller.lastLocationRecord!.longitude.toStringAsFixed(5)} '
+                            '(±${controller.lastLocationRecord!.accuracy.toStringAsFixed(0)}m) · '
+                            '${_formatLocalTime(controller.lastLocationRecord!.recordedAt)}',
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ] else ...[
+                          const Text(
+                            'Adaptive 5–10s GPS updates with offline SQLite queue & 30-day D1 retention.',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        Text(
+                          controller.lastLocationUploadedAt != null
+                              ? 'Last upload: ${_formatLocalTime(controller.lastLocationUploadedAt!)}'
+                              : 'Last upload: Not yet uploaded',
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                        if (controller.locationError != null &&
+                            controller.locationError!.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            controller.locationError!,
+                            style: const TextStyle(
+                              color: AppColors.warning,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        Text(
+                          defaultTargetPlatform == TargetPlatform.android
+                              ? 'For background & Recents survival, allow location "All the time" and set battery to Unrestricted.'
+                              : 'Allow "Always" location access for locked-screen sharing. Force-quitting the app stops sharing.',
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11.5,
+                            height: 1.35,
+                          ),
+                        ),
+                        if (controller.locationPermissionStatus != null &&
+                            !controller.locationPermissionStatus!.backgroundGranted) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              TextButton.icon(
+                                onPressed: controller.openLocationAppSettings,
+                                icon: const Icon(Icons.location_searching, size: 16),
+                                label: const Text('Location Settings'),
+                              ),
+                              if (defaultTargetPlatform == TargetPlatform.android)
+                                TextButton.icon(
+                                  onPressed:
+                                      controller.openBatteryOptimizationSettings,
+                                  icon: const Icon(Icons.battery_saver, size: 16),
+                                  label: const Text('Battery Settings'),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 50),
+                                  backgroundColor: controller.isLocationSharing
+                                      ? AppColors.danger
+                                      : AppColors.accent,
+                                  foregroundColor: controller.isLocationSharing
+                                      ? Colors.white
+                                      : AppColors.background,
+                                ),
+                                onPressed: controller.isBusy
+                                    ? null
+                                    : () {
+                                        if (controller.isLocationSharing) {
+                                          controller.stopLocationSharing();
+                                        } else {
+                                          controller.startLocationSharing();
+                                        }
+                                      },
+                                icon: Icon(
+                                  controller.isLocationSharing
+                                      ? Icons.location_off_rounded
+                                      : Icons.my_location_rounded,
+                                ),
+                                label: Text(
+                                  controller.isLocationSharing
+                                      ? 'Stop GPS'
+                                      : 'Share GPS',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 1,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 50),
+                                ),
+                                onPressed: controller.isBusy
+                                    ? null
+                                    : controller.deleteLocationHistory,
+                                icon: const Icon(Icons.delete_outline, size: 18),
+                                label: const Text(
+                                  'Delete',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TurnUsageCard(
                 status: controller.turnQuotaStatus,
                 endpointConfigured: controller.isTurnEndpointConfigured,
@@ -230,5 +401,13 @@ class TransmitterDashboardScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _formatLocalTime(DateTime utc) {
+    final local = utc.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final ss = local.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
   }
 }

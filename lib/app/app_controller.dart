@@ -3,6 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/config/webrtc_config.dart';
+import '../features/location/local_location_database.dart';
+import '../features/location/location_model.dart';
+import '../features/location/location_permissions.dart';
+import '../features/location/location_repository.dart';
+import '../features/location/location_service.dart';
+import '../features/location/location_sync_service.dart';
 import '../models/app_user.dart';
 import '../models/pairing_models.dart';
 import '../models/session_models.dart';
@@ -21,11 +27,18 @@ class AppController extends ChangeNotifier {
     required WebRtcAudioService webRtcService,
     required PlatformAudioService platformAudioService,
     required bool firebaseConfigured,
+    LocationSyncService? locationSyncService,
   })  : _authService = authService,
         _pairingService = pairingService,
         _webRtcService = webRtcService,
         _platformAudioService = platformAudioService,
-        _firebaseConfigured = firebaseConfigured {
+        _firebaseConfigured = firebaseConfigured,
+        _locationSyncService = locationSyncService ??
+            LocationSyncService(
+              localDb: LocalLocationDatabase(),
+              repository: LocationRepository(),
+              locationService: LocationService(),
+            ) {
     _init();
   }
 
@@ -34,6 +47,7 @@ class AppController extends ChangeNotifier {
   final WebRtcAudioService _webRtcService;
   final PlatformAudioService _platformAudioService;
   final bool _firebaseConfigured;
+  final LocationSyncService _locationSyncService;
 
   StreamSubscription<AppUser?>? _authSub;
   StreamSubscription<PairConnection?>? _pairSub;
@@ -80,6 +94,15 @@ class AppController extends ChangeNotifier {
   bool get isTurnEndpointConfigured => _webRtcService.isTurnEndpointConfigured;
   TurnFetchDiagnostics get turnFetchDiagnostics =>
       _webRtcService.lastTurnDiagnostics;
+  bool get isLocationSharing => _locationSyncService.isTracking;
+  int get pendingLocationCount => _locationSyncService.pendingCount;
+  LocationRecord? get lastLocationRecord => _locationSyncService.lastRecord;
+  DateTime? get lastLocationUploadedAt => _locationSyncService.lastUploadedAt;
+  D1QuotaStatus? get d1QuotaStatus => _locationSyncService.d1Quota;
+  String? get locationError => _locationSyncService.lastError;
+  LocationPermissionResult? _locationPermissionStatus;
+  LocationPermissionResult? get locationPermissionStatus =>
+      _locationPermissionStatus;
   String? get errorMessage => _errorMessage;
   String? get infoMessage => _infoMessage;
 
@@ -173,6 +196,15 @@ class AppController extends ChangeNotifier {
           _sessionSub?.cancel();
           _activeSession = null;
           if (pair != null && pair.isActive) {
+            if (pair.transmitterUid == nextUser.uid) {
+              unawaited(
+                _locationSyncService.syncNativeState(
+                  pairId: pair.pairId,
+                  getIdToken: _authService.getIdToken,
+                  onChanged: notifyListeners,
+                ),
+              );
+            }
             _sessionSub =
                 _webRtcService.watchPairSession(pair.pairId).listen((session) {
               _activeSession = session;
@@ -269,6 +301,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    await stopLocationSharing();
     await stopSharing();
     await stopListening();
     await _authService.signOut();
@@ -349,12 +382,72 @@ class AppController extends ChangeNotifier {
     return _runGuarded(() async {
       final pair = _activePair;
       if (pair == null) return;
+      await stopLocationSharing();
       await stopSharing();
       await stopListening();
       await _pairingService.unpair(pair.pairId);
       _activePair = null;
       _activeSession = null;
       _infoMessage = 'Connection unpaired. Access revoked immediately.';
+    });
+  }
+
+  /// Person A: Starts adaptive background-capable GPS tracking & D1 sync.
+  Future<bool> startLocationSharing() async {
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      if (u == null || pair == null || !pair.isActive) {
+        throw StateError('Sign in and pair before sharing location.');
+      }
+      if (pair.transmitterUid != u.uid) {
+        throw StateError('Only Person A (Transmitter) can share location.');
+      }
+
+      final perms = await LocationPermissions.requestProgressivePermissions();
+      _locationPermissionStatus = perms;
+      if (!perms.serviceEnabled) {
+        throw StateError('Enable device Location Services (GPS) first.');
+      }
+      if (!perms.foregroundGranted) {
+        throw StateError('Location permission is required for GPS tracking.');
+      }
+
+      await _locationSyncService.startTracking(
+        pairId: pair.pairId,
+        transmitterUserId: u.uid,
+        getIdToken: _authService.getIdToken,
+        onChanged: notifyListeners,
+      );
+      _infoMessage = perms.backgroundGranted
+          ? 'Location sharing active (adaptive 5–10s updates).'
+          : 'Location sharing active. Grant "Allow all the time" / "Always" location permission for locked-screen & background updates.';
+    });
+  }
+
+  Future<void> openLocationAppSettings() async {
+    await LocationPermissions.openLocationAppSettings();
+  }
+
+  Future<void> openBatteryOptimizationSettings() async {
+    await LocationPermissions.openBatteryOptimizationSettings();
+  }
+
+  Future<void> stopLocationSharing() async {
+    await _locationSyncService.stopTracking();
+    notifyListeners();
+  }
+
+  Future<bool> deleteLocationHistory() async {
+    return _runGuarded(() async {
+      final pair = _activePair;
+      if (pair == null) return;
+      await stopLocationSharing();
+      await _locationSyncService.deleteAllPairLocationData(
+        pairId: pair.pairId,
+        getIdToken: _authService.getIdToken,
+      );
+      _infoMessage = 'Location history and current location deleted.';
     });
   }
 
