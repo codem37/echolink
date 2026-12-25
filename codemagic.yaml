@@ -3,12 +3,11 @@ workflows:
     name: EchoLink iOS TestFlight (App Store Connect)
     max_build_duration: 60
     instance_type: mac_mini_m2
-    integrations:
-      app_store_connect: echolink_app_store_connect
     environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.echolink.app.echolink
+      groups:
+        - appstore_credentials
+      vars:
+        BUNDLE_ID: "com.echolink.app.echolink"
       flutter: stable
       xcode: latest
       cocoapods: default
@@ -27,7 +26,11 @@ workflows:
           find . -name "Podfile" -execdir pod install \;
       - name: Set up code signing settings on Xcode project
         script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
           xcode-project use-profiles
+          test -f /Users/builder/export_options.plist
       - name: Build signed IPA for TestFlight
         script: |
           flutter build ipa --release \
@@ -40,7 +43,9 @@ workflows:
       - flutter_drive.log
     publishing:
       app_store_connect:
-        auth: integration
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         submit_to_testflight: true
 
   ios-unsigned-sideload:
