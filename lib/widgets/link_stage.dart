@@ -1,0 +1,739 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../core/theme/app_theme.dart';
+import '../models/session_models.dart';
+
+enum LinkStageMode {
+  idle,
+  partnerReady,
+  connecting,
+  connected,
+  muted,
+  interrupted,
+}
+
+/// Shared visual link stage showing both paired users and state-driven audio link.
+class LinkStage extends StatefulWidget {
+  const LinkStage({
+    super.key,
+    required this.myName,
+    required this.partnerName,
+    required this.isTransmitterRole,
+    required this.isSharing,
+    required this.isListening,
+    required this.isTwoWayMicActive,
+    required this.isMuted,
+    required this.partnerSharing,
+    required this.phase,
+    required this.statusLine,
+    this.errorLine,
+    this.toneSentTick = 0,
+  });
+
+  final String myName;
+  final String partnerName;
+  final bool isTransmitterRole;
+  final bool isSharing;
+  final bool isListening;
+  final bool isTwoWayMicActive;
+  final bool isMuted;
+  final bool partnerSharing;
+  final WebRtcConnectionPhase phase;
+  final String statusLine;
+  final String? errorLine;
+  final int toneSentTick;
+
+  @override
+  State<LinkStage> createState() => _LinkStageState();
+}
+
+class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
+  late final AnimationController _loopController;
+  late final AnimationController _toneController;
+
+  LinkStageMode get _mode {
+    if (widget.phase == WebRtcConnectionPhase.interrupted ||
+        widget.phase == WebRtcConnectionPhase.failed) {
+      return LinkStageMode.interrupted;
+    }
+    final active = widget.isSharing || widget.isListening;
+    if (active && widget.isMuted) {
+      return LinkStageMode.muted;
+    }
+    if (active &&
+        (widget.phase == WebRtcConnectionPhase.connecting ||
+            widget.phase == WebRtcConnectionPhase.reconnecting)) {
+      return LinkStageMode.connecting;
+    }
+    if (active && widget.phase == WebRtcConnectionPhase.connected) {
+      return LinkStageMode.connected;
+    }
+    if (active) {
+      return LinkStageMode.connecting;
+    }
+    if (!widget.isTransmitterRole && widget.partnerSharing) {
+      return LinkStageMode.partnerReady;
+    }
+    return LinkStageMode.idle;
+  }
+
+  bool get _needsLoopAnimation {
+    final m = _mode;
+    return m == LinkStageMode.partnerReady ||
+        m == LinkStageMode.connecting ||
+        m == LinkStageMode.connected;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loopController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+    _toneController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 850),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimations();
+  }
+
+  @override
+  void didUpdateWidget(covariant LinkStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimations();
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    if (!disableAnimations && widget.toneSentTick > oldWidget.toneSentTick) {
+      _toneController.forward(from: 0);
+    }
+  }
+
+  void _syncAnimations() {
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    if (disableAnimations || !_needsLoopAnimation) {
+      if (_loopController.isAnimating) {
+        _loopController.stop();
+      }
+      _loopController.value = 0;
+    } else if (!_loopController.isAnimating) {
+      _loopController.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loopController.dispose();
+    _toneController.dispose();
+    super.dispose();
+  }
+
+  String _initialFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return '?';
+    return trimmed.substring(0, 1).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = _mode;
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    final statusColor = switch (mode) {
+      LinkStageMode.connected => AppColors.success,
+      LinkStageMode.interrupted => AppColors.danger,
+      LinkStageMode.partnerReady => AppColors.partner,
+      LinkStageMode.connecting => AppColors.accent,
+      LinkStageMode.muted => AppColors.textSecondary,
+      LinkStageMode.idle => AppColors.textSecondary,
+    };
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.statusLine,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: statusColor.withValues(alpha: 0.5)),
+                  ),
+                  child: Text(
+                    mode == LinkStageMode.connected
+                        ? 'LIVE'
+                        : (mode == LinkStageMode.connecting
+                            ? 'LINKING'
+                            : (mode == LinkStageMode.interrupted
+                                ? 'PAUSED'
+                                : (mode == LinkStageMode.muted
+                                    ? 'MUTED'
+                                    : (mode == LinkStageMode.partnerReady
+                                        ? 'READY'
+                                        : 'IDLE')))),
+                    style: TextStyle(
+                      color: statusColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            AnimatedBuilder(
+              animation: Listenable.merge([_loopController, _toneController]),
+              builder: (context, _) {
+                final loopT = disableAnimations ? 0.0 : _loopController.value;
+                final toneT = disableAnimations ? 0.0 : _toneController.value;
+                final toneActive = !disableAnimations && _toneController.isAnimating;
+                final shakeDx = toneActive && toneT > 0.72
+                    ? math.sin((toneT - 0.72) * math.pi * 12) * 5.0
+                    : 0.0;
+
+                return SizedBox(
+                  height: 82,
+                  child: Row(
+                    children: [
+                      _StageAvatar(
+                        initial: _initialFor(widget.myName),
+                        label: 'You',
+                        ringColor: AppColors.accent,
+                        badgeIcon: null,
+                        pulseProgress: 0.0,
+                      ),
+                      Expanded(
+                        child: CustomPaint(
+                          size: const Size(double.infinity, 72),
+                          painter: _LinkCurvePainter(
+                            mode: mode,
+                            loopProgress: loopT,
+                            toneProgress: toneActive ? toneT : null,
+                            outboundSpeaker: widget.isSharing,
+                            inboundSpeaker:
+                                widget.isListening || widget.isTwoWayMicActive,
+                          ),
+                          child: Center(
+                            child: mode == LinkStageMode.connecting
+                                ? Transform.rotate(
+                                    angle: loopT * math.pi * 2,
+                                    child: const Icon(
+                                      Icons.sync_rounded,
+                                      size: 18,
+                                      color: AppColors.accent,
+                                    ),
+                                  )
+                                : (mode == LinkStageMode.interrupted
+                                    ? const Icon(
+                                        Icons.warning_amber_rounded,
+                                        size: 20,
+                                        color: AppColors.danger,
+                                      )
+                                    : null),
+                          ),
+                        ),
+                      ),
+                      Transform.translate(
+                        offset: Offset(shakeDx, 0),
+                        child: _StageAvatar(
+                          initial: _initialFor(widget.partnerName),
+                          label: widget.partnerName,
+                          ringColor: AppColors.partner,
+                          badgeIcon: mode == LinkStageMode.muted
+                              ? (widget.isTransmitterRole
+                                  ? Icons.mic_off_rounded
+                                  : Icons.volume_off_rounded)
+                              : null,
+                          pulseProgress:
+                              mode == LinkStageMode.partnerReady ? loopT : 0.0,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            if (widget.errorLine != null && widget.errorLine!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                widget.errorLine!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.danger, fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StageAvatar extends StatelessWidget {
+  const _StageAvatar({
+    required this.initial,
+    required this.label,
+    required this.ringColor,
+    required this.badgeIcon,
+    required this.pulseProgress,
+  });
+
+  final String initial;
+  final String label;
+  final Color ringColor;
+  final IconData? badgeIcon;
+  final double pulseProgress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            if (pulseProgress > 0)
+              Container(
+                width: 48 + (pulseProgress * 18),
+                height: 48 + (pulseProgress * 18),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: ringColor.withValues(
+                      alpha: (1.0 - pulseProgress).clamp(0.0, 0.7),
+                    ),
+                    width: 2,
+                  ),
+                ),
+              ),
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.surfaceElevated,
+                border: Border.all(color: ringColor, width: 2.5),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                initial,
+                style: TextStyle(
+                  color: ringColor,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (badgeIcon != null)
+              Positioned(
+                right: -4,
+                bottom: -4,
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: AppColors.danger,
+                  ),
+                  child: Icon(
+                    badgeIcon,
+                    size: 13,
+                    color: AppColors.background,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 72),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LinkCurvePainter extends CustomPainter {
+  _LinkCurvePainter({
+    required this.mode,
+    required this.loopProgress,
+    required this.toneProgress,
+    required this.outboundSpeaker,
+    required this.inboundSpeaker,
+  });
+
+  final LinkStageMode mode;
+  final double loopProgress;
+  final double? toneProgress;
+  final bool outboundSpeaker;
+  final bool inboundSpeaker;
+
+  Offset _quadPoint(Offset p0, Offset p1, Offset p2, double t) {
+    final u = 1.0 - t;
+    return Offset(
+      u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
+      u * u * p0.dy + 2 * u * t * p1.dy + t * t * p2.dy,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final start = Offset(8, size.height * 0.45);
+    final end = Offset(size.width - 8, size.height * 0.45);
+    final control = Offset(size.width * 0.5, size.height * 0.15);
+
+    if (mode == LinkStageMode.muted) {
+      final flatPaint = Paint()
+        ..color = AppColors.border
+        ..strokeWidth = 2.2
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(start, end, flatPaint);
+    } else if (mode == LinkStageMode.interrupted) {
+      final brokenPaint = Paint()
+        ..color = AppColors.danger
+        ..strokeWidth = 2.2
+        ..style = PaintingStyle.stroke;
+      final midLeft = _quadPoint(start, control, end, 0.36);
+      final midRight = _quadPoint(start, control, end, 0.64);
+      canvas.drawLine(start, midLeft, brokenPaint);
+      canvas.drawLine(midRight, end, brokenPaint);
+    } else if (mode == LinkStageMode.idle || mode == LinkStageMode.partnerReady) {
+      final dotPaint = Paint()
+        ..color = mode == LinkStageMode.partnerReady
+            ? AppColors.partner
+            : AppColors.border
+        ..style = PaintingStyle.fill;
+      const dots = 12;
+      for (var i = 0; i <= dots; i++) {
+        final pt = _quadPoint(start, control, end, i / dots);
+        canvas.drawCircle(pt, 2.0, dotPaint);
+      }
+    } else if (mode == LinkStageMode.connecting) {
+      final dashPaint = Paint()
+        ..color = AppColors.accent
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      const segments = 8;
+      for (var i = 0; i < segments; i++) {
+        final t0 = ((i / segments) + loopProgress) % 1.0;
+        final t1 = (t0 + 0.06).clamp(0.0, 1.0);
+        if (t1 > t0) {
+          canvas.drawLine(
+            _quadPoint(start, control, end, t0),
+            _quadPoint(start, control, end, t1),
+            dashPaint,
+          );
+        }
+      }
+    } else if (mode == LinkStageMode.connected) {
+      final basePaint = Paint()
+        ..color = AppColors.border
+        ..strokeWidth = 2.0
+        ..style = PaintingStyle.stroke;
+      final path = Path()
+        ..moveTo(start.dx, start.dy)
+        ..quadraticBezierTo(control.dx, control.dy, end.dx, end.dy);
+      canvas.drawPath(path, basePaint);
+
+      if (outboundSpeaker) {
+        _drawTravellingDots(canvas, start, control, end, AppColors.accent, false);
+      }
+      if (inboundSpeaker) {
+        _drawTravellingDots(canvas, start, control, end, AppColors.partner, true);
+      }
+    }
+
+    if (toneProgress != null) {
+      final bellPt = _quadPoint(start, control, end, toneProgress!.clamp(0.0, 1.0));
+      final glowPaint = Paint()
+        ..color = AppColors.accent.withValues(alpha: 0.35)
+        ..style = PaintingStyle.fill;
+      final bellPaint = Paint()
+        ..color = AppColors.accent
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(bellPt, 9, glowPaint);
+      canvas.drawCircle(bellPt, 5, bellPaint);
+    }
+  }
+
+  void _drawTravellingDots(
+    Canvas canvas,
+    Offset start,
+    Offset control,
+    Offset end,
+    Color color,
+    bool reverse,
+  ) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    for (var i = 0; i < 3; i++) {
+      var t = (loopProgress + (i / 3.0)) % 1.0;
+      if (reverse) t = 1.0 - t;
+      final pt = _quadPoint(start, control, end, t);
+      canvas.drawCircle(pt, 4.0, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LinkCurvePainter oldDelegate) {
+    return oldDelegate.mode != mode ||
+        oldDelegate.loopProgress != loopProgress ||
+        oldDelegate.toneProgress != toneProgress ||
+        oldDelegate.outboundSpeaker != outboundSpeaker ||
+        oldDelegate.inboundSpeaker != inboundSpeaker;
+  }
+}
+
+/// Large circular main control with ripple rings only while live, flanked by
+/// smaller round Mute and Speaker/Earpiece buttons.
+class TalkPrimaryControls extends StatefulWidget {
+  const TalkPrimaryControls({
+    super.key,
+    required this.isLive,
+    required this.isEnabled,
+    required this.mainIcon,
+    required this.mainLabel,
+    required this.onMainPressed,
+    required this.isMuted,
+    required this.onMutePressed,
+    required this.speakerOn,
+    required this.onSpeakerPressed,
+  });
+
+  final bool isLive;
+  final bool isEnabled;
+  final IconData mainIcon;
+  final String mainLabel;
+  final VoidCallback? onMainPressed;
+  final bool isMuted;
+  final VoidCallback onMutePressed;
+  final bool speakerOn;
+  final VoidCallback onSpeakerPressed;
+
+  @override
+  State<TalkPrimaryControls> createState() => _TalkPrimaryControlsState();
+}
+
+class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rippleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _rippleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRipple();
+  }
+
+  @override
+  void didUpdateWidget(covariant TalkPrimaryControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncRipple();
+  }
+
+  void _syncRipple() {
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    if (disableAnimations || !widget.isLive) {
+      if (_rippleController.isAnimating) {
+        _rippleController.stop();
+      }
+      _rippleController.value = 0;
+    } else if (!_rippleController.isAnimating) {
+      _rippleController.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _rippleController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    final buttonColor = widget.isLive ? AppColors.danger : AppColors.accent;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _SmallRoundControl(
+            tooltip: widget.isMuted ? 'Unmute' : 'Mute',
+            icon: widget.isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+            active: widget.isMuted,
+            onPressed: widget.onMutePressed,
+          ),
+          const SizedBox(width: 20),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 96,
+                height: 96,
+                child: AnimatedBuilder(
+                  animation: _rippleController,
+                  builder: (context, child) {
+                    final t = disableAnimations ? 0.0 : _rippleController.value;
+                    return Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (widget.isLive && !disableAnimations) ...[
+                          _RippleRing(progress: t, color: buttonColor),
+                          _RippleRing(
+                            progress: (t + 0.5) % 1.0,
+                            color: buttonColor,
+                          ),
+                        ],
+                        child!,
+                      ],
+                    );
+                  },
+                  child: SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: buttonColor,
+                        foregroundColor: AppColors.background,
+                        disabledBackgroundColor: AppColors.surfaceElevated,
+                        disabledForegroundColor: AppColors.textSecondary,
+                        minimumSize: const Size(72, 72),
+                      ),
+                      tooltip: widget.mainLabel,
+                      icon: Icon(widget.mainIcon, size: 32),
+                      onPressed: widget.isEnabled ? widget.onMainPressed : null,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                widget.mainLabel,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 20),
+          _SmallRoundControl(
+            tooltip: widget.speakerOn ? 'Switch to Earpiece' : 'Switch to Speaker',
+            icon: widget.speakerOn
+                ? Icons.volume_up_rounded
+                : Icons.phone_in_talk_rounded,
+            active: widget.speakerOn,
+            onPressed: widget.onSpeakerPressed,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RippleRing extends StatelessWidget {
+  const _RippleRing({required this.progress, required this.color});
+
+  final double progress;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = 72.0 + (progress * 24.0);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: color.withValues(alpha: (1.0 - progress).clamp(0.0, 0.55)),
+          width: 2,
+        ),
+      ),
+    );
+  }
+}
+
+class _SmallRoundControl extends StatelessWidget {
+  const _SmallRoundControl({
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: tooltip,
+      button: true,
+      child: IconButton.filledTonal(
+        tooltip: tooltip,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor:
+              active ? AppColors.surfaceElevated : AppColors.surface,
+          foregroundColor:
+              active ? AppColors.accent : AppColors.textSecondary,
+          side: BorderSide(
+            color: active ? AppColors.accent : AppColors.border,
+          ),
+        ),
+        icon: Icon(icon, size: 22),
+        onPressed: onPressed,
+      ),
+    );
+  }
+}

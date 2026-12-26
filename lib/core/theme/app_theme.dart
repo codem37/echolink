@@ -1,21 +1,20 @@
 import 'package:flutter/material.dart';
 
-/// EchoLink dark-only design tokens (#051F20, #0B2B26, #163832, #235347,
-/// #8EB69B, #DAF1DE) plus a single red danger token.
+/// EchoLink dark-only design tokens and Material 3 theme.
 class AppColors {
   AppColors._();
 
-  static const Color background = Color(0xFF051F20);
-  static const Color surface = Color(0xFF0B2B26);
-  static const Color surfaceElevated = Color(0xFF163832);
-  static const Color border = Color(0xFF235347);
-  static const Color accent = Color(0xFF8EB69B);
-  static const Color textPrimary = Color(0xFFDAF1DE);
-  static const Color danger = Color(0xFFF87171);
-
-  // Semantic aliases strictly mapped to the approved palette (never #235347 for text).
-  static const Color textSecondary = accent;
-  static const Color textMuted = accent;
+  static const Color background = Color(0xFF15162B);
+  static const Color surface = Color(0xFF1F2140);
+  static const Color surfaceElevated = Color(0xFF2B2E55);
+  static const Color border = Color(0xFF454980);
+  static const Color accent = Color(0xFFFFC15E);
+  static const Color partner = Color(0xFF5ED3E6);
+  static const Color success = Color(0xFF6EE7A8);
+  static const Color textPrimary = Color(0xFFF4F3FF);
+  static const Color textSecondary = Color(0xFFB4B5D6);
+  static const Color textMuted = textSecondary;
+  static const Color danger = Color(0xFFFF5D73);
   static const Color secondaryButton = border;
 }
 
@@ -26,8 +25,8 @@ class AppTheme {
     const colorScheme = ColorScheme.dark(
       primary: AppColors.accent,
       onPrimary: AppColors.background,
-      secondary: AppColors.border,
-      onSecondary: AppColors.textPrimary,
+      secondary: AppColors.partner,
+      onSecondary: AppColors.background,
       surface: AppColors.surface,
       onSurface: AppColors.textPrimary,
       error: AppColors.danger,
@@ -58,7 +57,7 @@ class AppTheme {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? AppColors.accent : AppColors.textPrimary,
+            color: selected ? AppColors.accent : AppColors.textSecondary,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -66,7 +65,7 @@ class AppTheme {
           return TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? AppColors.accent : AppColors.textPrimary,
+            color: selected ? AppColors.accent : AppColors.textSecondary,
           );
         }),
       ),
@@ -74,12 +73,12 @@ class AppTheme {
         backgroundColor: AppColors.surface,
         indicatorColor: AppColors.surfaceElevated,
         selectedIconTheme: IconThemeData(color: AppColors.accent),
-        unselectedIconTheme: IconThemeData(color: AppColors.textPrimary),
+        unselectedIconTheme: IconThemeData(color: AppColors.textSecondary),
         selectedLabelTextStyle: TextStyle(
           color: AppColors.accent,
           fontWeight: FontWeight.w700,
         ),
-        unselectedLabelTextStyle: TextStyle(color: AppColors.textPrimary),
+        unselectedLabelTextStyle: TextStyle(color: AppColors.textSecondary),
       ),
       cardTheme: CardThemeData(
         color: AppColors.surface,
@@ -92,8 +91,8 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.surfaceElevated,
-        hintStyle: const TextStyle(color: AppColors.accent),
-        labelStyle: const TextStyle(color: AppColors.accent),
+        hintStyle: const TextStyle(color: AppColors.textSecondary),
+        labelStyle: const TextStyle(color: AppColors.textSecondary),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         border: OutlineInputBorder(

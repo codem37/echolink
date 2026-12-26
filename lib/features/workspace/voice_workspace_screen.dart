@@ -40,11 +40,20 @@ class VoiceWorkspaceScreen extends StatefulWidget {
 
 class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
   late int _selectedTab;
+  int _toneSentTick = 0;
 
   @override
   void initState() {
     super.initState();
     _selectedTab = widget.initialTabIndex.clamp(0, 2);
+  }
+
+  Future<void> _handleSendTone(AppController controller) async {
+    await controller.sendPartnerTone();
+    if (!mounted) return;
+    if (controller.pingStatusMessage == 'Sent') {
+      setState(() => _toneSentTick++);
+    }
   }
 
   Future<void> _confirmAndDeleteHistory(AppController controller) async {
@@ -227,44 +236,48 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
 
         Widget tabBody;
         if (_selectedTab == 0) {
+          final partnerMicAllowed =
+              controller.partnerMicrophoneConsent?.microphoneConsentEnabled ??
+                  false;
+          final isConnected =
+              controller.diagnostics.phase == WebRtcConnectionPhase.connected;
           tabBody = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (isTransmitter)
-                const SpeakModePanel()
+                SpeakModePanel(toneSentTick: _toneSentTick)
               else
-                const ListenModePanel(),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
+                ListenModePanel(toneSentTick: _toneSentTick),
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                  Expanded(
+                    child: _TalkActionTile(
+                      icon: Icons.call_rounded,
+                      label: 'Voice Call',
+                      onPressed:
+                          controller.isBusy ? null : controller.startVoiceCall,
                     ),
-                    onPressed:
-                        controller.isBusy ? null : controller.startVoiceCall,
-                    icon: const Icon(Icons.call_rounded, size: 18),
-                    label: const Text('Voice Call'),
                   ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _TalkActionTile(
+                      icon: Icons.videocam_rounded,
+                      label: 'Video Call',
+                      onPressed:
+                          controller.isBusy ? null : controller.startVideoCall,
                     ),
-                    onPressed:
-                        controller.isBusy ? null : controller.startVideoCall,
-                    icon: const Icon(Icons.videocam_rounded, size: 18),
-                    label: const Text('Video Call'),
                   ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(48, 48),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _TalkActionTile(
+                      icon: Icons.volume_up_rounded,
+                      label: 'Send tone',
+                      badgeText: controller.partnerAllowsTones ? null : 'off',
+                      onPressed: controller.isBusy
+                          ? null
+                          : () => _handleSendTone(controller),
                     ),
-                    onPressed:
-                        controller.isBusy ? null : controller.sendPartnerTone,
-                    icon: const Icon(Icons.volume_up_rounded, size: 18),
-                    label: const Text('Send tone'),
                   ),
                 ],
               ),
@@ -272,14 +285,65 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                 const SizedBox(height: 8),
                 Text(
                   controller.pingStatusMessage!,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
                     color: controller.pingStatusMessage == 'Sent'
-                        ? AppColors.accent
+                        ? AppColors.success
                         : AppColors.danger,
                   ),
                 ),
               ],
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (isConnected)
+                    _StatusChip(
+                      icon: controller.diagnostics.usingTurnRelay
+                          ? Icons.alt_route_rounded
+                          : Icons.bolt_rounded,
+                      label: controller.diagnostics.usingTurnRelay
+                          ? 'Relay'
+                          : 'Direct',
+                      color: AppColors.success,
+                    ),
+                  _StatusChip(
+                    icon: partnerMicAllowed
+                        ? Icons.mic_rounded
+                        : Icons.mic_off_rounded,
+                    label: partnerMicAllowed
+                        ? 'Partner mic: On'
+                        : 'Partner mic: Off',
+                    color: partnerMicAllowed
+                        ? AppColors.partner
+                        : AppColors.textSecondary,
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => setState(() => _selectedTab = 1),
+                    child: _StatusChip(
+                      icon: controller.isLocationSharing
+                          ? Icons.location_on_rounded
+                          : Icons.location_off_rounded,
+                      label: controller.isLocationSharing
+                          ? 'Location: On'
+                          : 'Location: Off',
+                      color: controller.isLocationSharing
+                          ? AppColors.accent
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                  if (controller.diagnostics.bluetoothRouteActive)
+                    const _StatusChip(
+                      icon: Icons.bluetooth_audio_rounded,
+                      label: 'Bluetooth',
+                      color: AppColors.partner,
+                    ),
+                ],
+              ),
             ],
           );
         } else if (_selectedTab == 1) {
@@ -470,6 +534,126 @@ class _SettingsTabContent extends StatelessWidget {
           label: const Text('Sign Out'),
         ),
       ],
+    );
+  }
+}
+
+class _TalkActionTile extends StatelessWidget {
+  const _TalkActionTile({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.badgeText,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final String? badgeText;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceElevated,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onPressed,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 60),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 20, color: AppColors.textPrimary),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (badgeText != null)
+                Positioned(
+                  top: -4,
+                  right: 0,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      badgeText!,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
