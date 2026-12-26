@@ -9,6 +9,7 @@ Enforces an **800 GB/month** application-level TURN relay hard cap (preserving a
 ## Endpoints
 - `GET /turn-status` (Firebase ID token required)
 - `POST /turn-credentials` (Firebase ID token required)
+- `POST /ping` (Firebase ID token required; sends data-only Android FCM tone)
 
 ## Encrypted Secrets Required
 Set these via Wrangler (never commit them):
@@ -16,6 +17,7 @@ Set these via Wrangler (never commit them):
 2. `TURN_KEY_API_TOKEN` — Cloudflare Realtime TURN key API token
 3. `CLOUDFLARE_ACCOUNT_ID` — Cloudflare Account ID
 4. `CLOUDFLARE_ANALYTICS_API_TOKEN` — Cloudflare API token with **Account Analytics: Read** permission
+5. `FIREBASE_SERVICE_ACCOUNT_JSON` — Firebase Service Account JSON for FCM HTTP v1 (`POST /ping`)
 
 ## Deploy from Windows PowerShell
 ```powershell
@@ -26,6 +28,7 @@ npx wrangler secret put TURN_KEY_ID
 npx wrangler secret put TURN_KEY_API_TOKEN
 npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
 npx wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN
+npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler deploy
 ```
 

@@ -98,6 +98,7 @@ Future<void> echoLinkBackgroundMessagingHandler(RemoteMessage message) async {
 Future<void> handleAndroidPingRemoteMessage(
   RemoteMessage message, {
   bool showNotification = true,
+  Future<void> Function()? onForegroundTone,
 }) async {
   if (kIsWeb || !Platform.isAndroid) return;
   final data = message.data;
@@ -114,7 +115,12 @@ Future<void> handleAndroidPingRemoteMessage(
   if (!sharedPingDeduplicator.shouldProcess(pingId: pingId, sentAt: sentAt)) {
     return;
   }
-  if (!showNotification) return;
+  if (!showNotification) {
+    if (onForegroundTone != null) {
+      await onForegroundTone();
+    }
+    return;
+  }
 
   await ensurePingNotificationsInitialized();
   await _localNotifications.show(
@@ -158,6 +164,7 @@ class PartnerPingService {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _pingSub;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _fgMessageSub;
+  int _listenEpoch = 0;
 
   static String _deriveWorkerBaseUrl() {
     final turnUrl = WebRtcConfig.turnCredentialUrl;
@@ -167,15 +174,17 @@ class PartnerPingService {
     return '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
   }
 
-  void startListening({
+  Future<void> startListening({
     required String pairId,
     required String myUid,
     required String partnerUid,
     required bool Function() isAppForeground,
     required void Function(bool myAllows) onMyPrefChanged,
     required void Function(bool partnerAllows) onPartnerPrefChanged,
-  }) {
-    stopListening();
+  }) async {
+    final epoch = ++_listenEpoch;
+    await _cancelSubscriptions();
+    if (epoch != _listenEpoch) return;
     final fs = _firestore;
     if (fs == null) return;
 
@@ -185,15 +194,20 @@ class PartnerPingService {
         .collection('pingPrefs')
         .doc(myUid)
         .snapshots()
-        .listen((snap) {
-      final data = snap.data();
-      final enabled = data?['allowPartnerTones'] == true;
-      final updatedAt = data?['updatedAt'];
-      if (!snap.metadata.isFromCache && updatedAt is Timestamp) {
-        sharedPingDeduplicator.updateServerClockOffset(updatedAt.toDate());
-      }
-      onMyPrefChanged(enabled);
-    });
+        .listen(
+      (snap) {
+        final data = snap.data();
+        final enabled = data?['allowPartnerTones'] == true;
+        final updatedAt = data?['updatedAt'];
+        if (!snap.metadata.isFromCache && updatedAt is Timestamp) {
+          sharedPingDeduplicator.updateServerClockOffset(updatedAt.toDate());
+        }
+        onMyPrefChanged(enabled);
+      },
+      onError: (Object err, StackTrace _) {
+        debugPrint('[EchoLink Ping] myPref listener error: $err');
+      },
+    );
 
     _partnerPrefSub = fs
         .collection('pairs')
@@ -201,10 +215,15 @@ class PartnerPingService {
         .collection('pingPrefs')
         .doc(partnerUid)
         .snapshots()
-        .listen((snap) {
-      final enabled = snap.data()?['allowPartnerTones'] == true;
-      onPartnerPrefChanged(enabled);
-    });
+        .listen(
+      (snap) {
+        final enabled = snap.data()?['allowPartnerTones'] == true;
+        onPartnerPrefChanged(enabled);
+      },
+      onError: (Object err, StackTrace _) {
+        debugPrint('[EchoLink Ping] partnerPref listener error: $err');
+      },
+    );
 
     _pingSub = fs
         .collection('pairs')
@@ -212,61 +231,89 @@ class PartnerPingService {
         .collection('pings')
         .doc(myUid)
         .snapshots()
-        .listen((snap) async {
-      final data = snap.data();
-      if (data == null) return;
-      final senderUid = data['senderUid'] as String?;
-      final pingId = data['pingId'] as String? ?? '';
-      final ts = data['sentAt'];
-      final sentAt = ts is Timestamp ? ts.toDate() : null;
-      if (senderUid != partnerUid) return;
-      if (!sharedPingDeduplicator.shouldProcess(pingId: pingId, sentAt: sentAt)) {
-        return;
-      }
+        .listen(
+      (snap) async {
+        final data = snap.data();
+        if (data == null) return;
+        final senderUid = data['senderUid'] as String?;
+        final pingId = data['pingId'] as String? ?? '';
+        final ts = data['sentAt'];
+        final sentAt = ts is Timestamp ? ts.toDate() : null;
+        if (senderUid != partnerUid) return;
+        if (!sharedPingDeduplicator.shouldProcess(
+          pingId: pingId,
+          sentAt: sentAt,
+        )) {
+          return;
+        }
 
-      if (isAppForeground()) {
-        // App open: play bundled tone with no banner.
-        await _platformAudioService.playBundledTone();
-      } else if (!kIsWeb && Platform.isIOS) {
-        // Backgrounded but running iPhone: sound-only local notification (no title, body, badge).
-        await ensurePingNotificationsInitialized();
-        await _localNotifications.show(
-          pingId.hashCode & 0x7fffffff,
-          null,
-          null,
-          const NotificationDetails(
-            iOS: DarwinNotificationDetails(
-              presentAlert: false,
-              presentBadge: false,
-              presentSound: true,
-              sound: 'echolink_tone.wav',
+        if (isAppForeground()) {
+          // App open: play bundled tone with no banner.
+          await _platformAudioService.playBundledTone();
+        } else if (!kIsWeb && Platform.isIOS) {
+          // Backgrounded but running iPhone: sound-only local notification (no title, body, badge).
+          await ensurePingNotificationsInitialized();
+          await _localNotifications.show(
+            pingId.hashCode & 0x7fffffff,
+            null,
+            null,
+            const NotificationDetails(
+              iOS: DarwinNotificationDetails(
+                presentAlert: false,
+                presentBadge: false,
+                presentSound: true,
+                sound: 'echolink_tone.wav',
+              ),
             ),
-          ),
-        );
-      } else {
-        await _platformAudioService.playBundledTone();
-      }
-    });
+          );
+        } else if (!kIsWeb && Platform.isAndroid) {
+          // Backgrounded Android receives its audible alert via FCM + local
+          // notification; skip playing a second bundled tone from Firestore.
+          return;
+        } else {
+          await _platformAudioService.playBundledTone();
+        }
+      },
+      onError: (Object err, StackTrace _) {
+        debugPrint('[EchoLink Ping] incoming ping listener error: $err');
+      },
+    );
 
     if (!kIsWeb && Platform.isAndroid) {
       _fgMessageSub = FirebaseMessaging.onMessage.listen((msg) {
-        // App is foregrounded; mark pingId seen so FCM does not duplicate Firestore tone.
-        unawaited(handleAndroidPingRemoteMessage(msg, showNotification: false));
+        // Whichever path (FCM or Firestore) arrives first plays the tone once.
+        unawaited(handleAndroidPingRemoteMessage(
+          msg,
+          showNotification: !isAppForeground(),
+          onForegroundTone: _platformAudioService.playBundledTone,
+        ));
       });
     }
   }
 
   Future<void> stopListening() async {
-    await _myPrefSub?.cancel();
-    await _partnerPrefSub?.cancel();
-    await _pingSub?.cancel();
-    await _tokenRefreshSub?.cancel();
-    await _fgMessageSub?.cancel();
+    _listenEpoch++;
+    await _cancelSubscriptions();
+  }
+
+  Future<void> _cancelSubscriptions() async {
+    final myPrefSub = _myPrefSub;
+    final partnerPrefSub = _partnerPrefSub;
+    final pingSub = _pingSub;
+    final tokenRefreshSub = _tokenRefreshSub;
+    final fgMessageSub = _fgMessageSub;
+
     _myPrefSub = null;
     _partnerPrefSub = null;
     _pingSub = null;
     _tokenRefreshSub = null;
     _fgMessageSub = null;
+
+    await myPrefSub?.cancel();
+    await partnerPrefSub?.cancel();
+    await pingSub?.cancel();
+    await tokenRefreshSub?.cancel();
+    await fgMessageSub?.cancel();
   }
 
   Future<void> setAllowPartnerTones({
@@ -339,12 +386,26 @@ class PartnerPingService {
           'pingId': pingId,
         }));
         final res = await req.close();
-        await res.drain<void>();
+        final respBody = await utf8.decodeStream(res);
+        var sentFalse = false;
+        if (respBody.isNotEmpty) {
+          try {
+            final parsed = jsonDecode(respBody);
+            if (parsed is Map<String, dynamic> && parsed['sent'] == false) {
+              sentFalse = true;
+            }
+          } catch (_) {}
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300 || sentFalse) {
+          debugPrint(
+            '[EchoLink Ping] POST /ping HTTP ${res.statusCode}: $respBody',
+          );
+        }
       } finally {
         client.close();
       }
-    } catch (_) {
-      // Foreground Firestore delivery already succeeded; FCM is best-effort for background Android.
+    } catch (err) {
+      debugPrint('[EchoLink Ping] POST /ping error: $err');
     }
   }
 

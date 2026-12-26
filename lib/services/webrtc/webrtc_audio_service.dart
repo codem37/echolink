@@ -707,13 +707,12 @@ class WebRtcAudioService {
       for (final track in _localStream?.getAudioTracks() ?? const []) {
         track.enabled = shouldEnableMic;
       }
-    } else {
-      final shouldEnablePlayback = !_localMuted;
-      for (final track in _remoteStream?.getAudioTracks() ?? const []) {
-        track.enabled = shouldEnablePlayback;
-      }
-      await _applySpeakerphoneRoute();
     }
+    final shouldEnablePlayback = !_localMuted;
+    for (final track in _remoteStream?.getAudioTracks() ?? const []) {
+      track.enabled = shouldEnablePlayback;
+    }
+    await _applySpeakerphoneRoute();
 
     final pc = _peerConnection;
     if (pc == null) {
@@ -786,6 +785,23 @@ class WebRtcAudioService {
     }
   }
 
+  @visibleForTesting
+  void debugAttachStreams({MediaStream? local, MediaStream? remote}) {
+    _localStream = local;
+    _remoteStream = remote;
+  }
+
+  @visibleForTesting
+  static Map<String, dynamic> restartOfferConstraints({
+    required bool includeVideo,
+  }) {
+    return <String, dynamic>{
+      'iceRestart': true,
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': includeVideo,
+    };
+  }
+
   Future<void> _triggerIceRestart(
     RTCPeerConnection pc, {
     required DocumentReference<Map<String, dynamic>> sessionRef,
@@ -794,11 +810,11 @@ class WebRtcAudioService {
     _restartingIce = true;
     try {
       await pc.restartIce();
-      final restartOffer = await pc.createOffer(<String, dynamic>{
-        'iceRestart': true,
-        'offerToReceiveAudio': false,
-        'offerToReceiveVideo': false,
-      });
+      final includeVideo =
+          _localCameraEnabled || remoteRenderer.srcObject != null;
+      final restartOffer = await pc.createOffer(
+        restartOfferConstraints(includeVideo: includeVideo),
+      );
       await pc.setLocalDescription(restartOffer);
       await sessionRef.update(<String, dynamic>{
         'status': SessionStatus.reconnecting.name,

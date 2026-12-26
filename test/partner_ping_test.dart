@@ -1,3 +1,4 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -153,5 +154,44 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Allow partner tones'), findsOneWidget);
+  });
+
+  test(
+      'PartnerPingService.startListening survives repeated calls without cancelling new listeners',
+      () async {
+    final fakeFs = FakeFirebaseFirestore();
+    final service = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: PlatformAudioService(),
+    );
+    addTearDown(service.stopListening);
+
+    final partnerPrefEvents = <bool>[];
+    void start() {
+      service.startListening(
+        pairId: 'pair_1',
+        myUid: 'uid_a',
+        partnerUid: 'uid_b',
+        isAppForeground: () => true,
+        onMyPrefChanged: (_) {},
+        onPartnerPrefChanged: partnerPrefEvents.add,
+      );
+    }
+
+    // Call startListening twice back-to-back (regression: unawaited stopListening
+    // previously cancelled the second call's subscriptions).
+    start();
+    start();
+
+    await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pingPrefs')
+        .doc('uid_b')
+        .set({'allowPartnerTones': true});
+
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(partnerPrefEvents, contains(true));
   });
 }

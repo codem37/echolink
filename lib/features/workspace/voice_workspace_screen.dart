@@ -85,31 +85,46 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
   }
 
   Future<void> _confirmAndUnpair(AppController controller) async {
-    final confirmed = await showDialog<bool>(
+    final isListener = controller.currentRole == PairRole.listener;
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Unpair devices?'),
-        content: const Text(
-          'Stops all audio, calls, and location sharing immediately.',
+        content: Text(
+          isListener
+              ? 'Stops all audio, calls, and location sharing immediately. You can also delete saved location history before unpairing.'
+              : 'Stops all audio, calls, and location sharing immediately.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop('cancel'),
             child: const Text('Cancel'),
           ),
+          if (isListener)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.danger,
+                side: const BorderSide(color: AppColors.danger),
+              ),
+              onPressed: () => Navigator.of(ctx).pop('delete_and_unpair'),
+              child: const Text('Delete History & Unpair'),
+            ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.danger,
               foregroundColor: AppColors.background,
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () => Navigator.of(ctx).pop('unpair'),
             child: const Text('Unpair'),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
+    if (choice == 'delete_and_unpair') {
+      await controller.deleteLocationHistory();
+      await controller.unpair();
+    } else if (choice == 'unpair') {
       await controller.unpair();
     }
   }
@@ -531,25 +546,27 @@ class _SettingsTabContent extends StatelessWidget {
           onRefresh: controller.refreshTurnStatus,
         ),
         const SizedBox(height: 16),
-        TactileKey(
-          borderColor: AppColors.danger,
-          foregroundColor: AppColors.danger,
-          onPressed: controller.isBusy ? null : onDeleteHistory,
-          child: const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.delete_outline_rounded),
-              SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'Delete Location History',
-                  overflow: TextOverflow.ellipsis,
+        if (controller.currentRole == PairRole.listener) ...[
+          TactileKey(
+            borderColor: AppColors.danger,
+            foregroundColor: AppColors.danger,
+            onPressed: controller.isBusy ? null : onDeleteHistory,
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.delete_outline_rounded),
+                SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Delete Location History',
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
+        ],
         TactileKey(
           borderColor: AppColors.danger,
           foregroundColor: AppColors.danger,

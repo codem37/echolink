@@ -161,10 +161,11 @@ class LiveAudioSession {
   final DateTime? lastUpdatedAt;
 
   bool get isActive =>
-      status == SessionStatus.starting ||
-      status == SessionStatus.sharing ||
-      status == SessionStatus.connected ||
-      status == SessionStatus.reconnecting;
+      !DateTime.now().isAfter(expiresAt) &&
+      (status == SessionStatus.starting ||
+          status == SessionStatus.sharing ||
+          status == SessionStatus.connected ||
+          status == SessionStatus.reconnecting);
 }
 
 /// Real-time diagnostics surfaced on the Connection Status screen.

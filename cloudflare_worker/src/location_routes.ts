@@ -6,7 +6,7 @@
  *   POST   /location/batch     (Transmitter only - offline/periodic history batch)
  *   GET    /location/current   (Listener or Transmitter in active pair)
  *   GET    /location/history   (Listener or Transmitter in active pair)
- *   DELETE /location/history   (Transmitter or Listener - clears history + current)
+ *   DELETE /location/history   (Listener only - clears history + current)
  *   GET    /location/quota     (Authenticated pair member - D1 usage & limits)
  */
 
@@ -250,8 +250,14 @@ export async function handleLocationRoute(params: {
     });
   }
 
-  // DELETE /location/history -> Deletes both history and current location for pair
+  // DELETE /location/history -> Listener-only; deletes both history and current location for pair
   if (path === '/location/history' && request.method === 'DELETE') {
+    if (pair.listenerUid !== uid) {
+      return json(
+        { error: 'Forbidden: only Person B (Listener) can delete location history.' },
+        403,
+      );
+    }
     invalidatePairAuthCache(pairId);
     const res = await deletePairLocationData(env.LOCATION_DB, pairId);
     return json({ ok: true, pairId, ...res });

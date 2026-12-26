@@ -76,6 +76,9 @@ class _FakeWiringController extends AppController {
       );
 
   @override
+  PairRole? get currentRole => PairRole.listener;
+
+  @override
   bool get isListening => _listening;
 
   @override
@@ -317,6 +320,7 @@ void main() {
 
     expect(controller.clearMessagesCalls, 1);
     expect(find.text('Test error banner'), findsNothing);
+    expect(find.text('Delete Location History'), findsOneWidget);
   });
 
   test('deleteLocationHistory reports error when server delete returns false',
@@ -338,7 +342,7 @@ void main() {
       password: 'password123',
     );
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    controller.togglePreviewPairing(asRole: PairRole.transmitter);
+    controller.togglePreviewPairing(asRole: PairRole.listener);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(controller.activePair, isNotNull);
 
@@ -346,6 +350,35 @@ void main() {
     expect(ok, isFalse);
     expect(controller.errorMessage, 'Server D1 delete failed (HTTP 500)');
     expect(controller.infoMessage, isNull);
+  });
+
+  test('deleteLocationHistory is restricted to listener role', () async {
+    final controller = AppController(
+      authService: LocalPreviewAuthService(),
+      pairingService: LocalPreviewPairingService(),
+      webRtcService: WebRtcAudioService(
+        turnCredentialService: TurnCredentialService(),
+      ),
+      platformAudioService: _FakePlatformAudioService(),
+      firebaseConfigured: false,
+      locationSyncService: _FailingDeleteSyncService(),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.signIn(
+      email: 'alice@example.com',
+      password: 'password123',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    controller.togglePreviewPairing(asRole: PairRole.transmitter);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    final ok = await controller.deleteLocationHistory();
+    expect(ok, isFalse);
+    expect(
+      controller.errorMessage,
+      'Only Person B (Listener) can delete location history.',
+    );
   });
 
   test(

@@ -13,8 +13,10 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -452,5 +454,139 @@ test('pushTokens are owner-writable and owner-deletable for Android', async () =
 
   await assertSucceeds(
     deleteDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a')),
+  );
+});
+
+test('Direct pair creation without a valid invite is denied', async () => {
+  const dbC = testEnv.authenticatedContext('uid_c').firestore();
+  await assertFails(
+    setDoc(doc(dbC, 'pairs', 'pair_direct'), {
+      pairId: 'pair_direct',
+      memberUids: ['uid_c', 'uid_d'],
+      transmitterUid: 'uid_c',
+      listenerUid: 'uid_d',
+      status: 'active',
+    }),
+  );
+});
+
+test('Pair creation with a reused invite is denied', async () => {
+  const dbD = testEnv.authenticatedContext('uid_d').firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'pairInvites', 'USED1234'), {
+      inviteCode: 'USED1234',
+      creatorUid: 'uid_c',
+      creatorRole: 'transmitter',
+      used: true,
+      usedByUid: 'uid_x',
+      pairId: 'pair_old',
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + 600_000)),
+    });
+  });
+
+  await assertFails(
+    runTransaction(dbD, async (tx) => {
+      tx.update(doc(dbD, 'pairInvites', 'USED1234'), {
+        used: true,
+        usedByUid: 'uid_d',
+        pairId: 'pair_reused',
+      });
+      tx.set(doc(dbD, 'pairs', 'pair_reused'), {
+        pairId: 'pair_reused',
+        memberUids: ['uid_c', 'uid_d'],
+        transmitterUid: 'uid_c',
+        listenerUid: 'uid_d',
+        status: 'active',
+        inviteCode: 'USED1234',
+      });
+    }),
+  );
+});
+
+test('Pair creation with an expired invite is denied', async () => {
+  const dbD = testEnv.authenticatedContext('uid_d').firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'pairInvites', 'EXP12345'), {
+      inviteCode: 'EXP12345',
+      creatorUid: 'uid_c',
+      creatorRole: 'transmitter',
+      used: false,
+      usedByUid: null,
+      pairId: null,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() - 60_000)),
+    });
+  });
+
+  await assertFails(
+    runTransaction(dbD, async (tx) => {
+      tx.update(doc(dbD, 'pairInvites', 'EXP12345'), {
+        used: true,
+        usedByUid: 'uid_d',
+        pairId: 'pair_exp',
+      });
+      tx.set(doc(dbD, 'pairs', 'pair_exp'), {
+        pairId: 'pair_exp',
+        memberUids: ['uid_c', 'uid_d'],
+        transmitterUid: 'uid_c',
+        listenerUid: 'uid_d',
+        status: 'active',
+        inviteCode: 'EXP12345',
+      });
+    }),
+  );
+});
+
+test('Normal pairing transaction with valid unused invite succeeds and mismatched roles fail', async () => {
+  const dbC = testEnv.authenticatedContext('uid_c').firestore();
+  const dbD = testEnv.authenticatedContext('uid_d').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbC, 'pairInvites', 'GOOD1234'), {
+      inviteCode: 'GOOD1234',
+      creatorUid: 'uid_c',
+      creatorRole: 'transmitter',
+      used: false,
+      usedByUid: null,
+      pairId: null,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + 600_000)),
+    }),
+  );
+
+  // Swapped roles must fail
+  await assertFails(
+    runTransaction(dbD, async (tx) => {
+      tx.update(doc(dbD, 'pairInvites', 'GOOD1234'), {
+        used: true,
+        usedByUid: 'uid_d',
+        pairId: 'pair_bad_roles',
+      });
+      tx.set(doc(dbD, 'pairs', 'pair_bad_roles'), {
+        pairId: 'pair_bad_roles',
+        memberUids: ['uid_d', 'uid_c'],
+        transmitterUid: 'uid_d',
+        listenerUid: 'uid_c',
+        status: 'active',
+        inviteCode: 'GOOD1234',
+      });
+    }),
+  );
+
+  // Valid transaction succeeds
+  await assertSucceeds(
+    runTransaction(dbD, async (tx) => {
+      tx.update(doc(dbD, 'pairInvites', 'GOOD1234'), {
+        used: true,
+        usedByUid: 'uid_d',
+        pairId: 'pair_good',
+      });
+      tx.set(doc(dbD, 'pairs', 'pair_good'), {
+        pairId: 'pair_good',
+        memberUids: ['uid_c', 'uid_d'],
+        transmitterUid: 'uid_c',
+        listenerUid: 'uid_d',
+        status: 'active',
+        inviteCode: 'GOOD1234',
+      });
+    }),
   );
 });

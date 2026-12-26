@@ -25,24 +25,37 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && request.resource.data.creatorUid == request.auth.uid
+        && request.resource.data.creatorRole in ['transmitter', 'listener']
         && request.resource.data.used == false
         && request.resource.data.expiresAt > request.time;
 
-      // Only an authenticated non-creator can accept an unused, unexpired invite once.
+      // Only an authenticated non-creator can accept an unused, unexpired invite once,
+      // and must create the matching pair in the same transaction.
       allow update: if isSignedIn()
         && resource.data.used == false
         && request.time < resource.data.expiresAt
         && request.auth.uid != resource.data.creatorUid
         && request.resource.data.used == true
         && request.resource.data.usedByUid == request.auth.uid
-        && request.resource.data.creatorUid == resource.data.creatorUid;
+        && request.resource.data.creatorUid == resource.data.creatorUid
+        && request.resource.data.creatorRole == resource.data.creatorRole
+        && request.resource.data.pairId is string
+        && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.inviteCode == inviteCode;
 
       allow delete: if isSignedIn()
         && resource.data.creatorUid == request.auth.uid;
     }
 
-    // Strictly two-member active connections.
+    // Strictly two-member active connections created only via valid invite acceptance.
     match /pairs/{pairId} {
+      function inviteBefore() {
+        return get(/databases/$(database)/documents/pairInvites/$(request.resource.data.inviteCode)).data;
+      }
+
+      function inviteAfter() {
+        return getAfter(/databases/$(database)/documents/pairInvites/$(request.resource.data.inviteCode)).data;
+      }
+
       allow get: if isPairMember(resource.data);
       // Firestore's static query analyzer requires list rules to match the
       // arrayContains query directly; create/update rules enforce size() == 2.
@@ -50,13 +63,36 @@ service cloud.firestore {
         && request.auth.uid in resource.data.memberUids;
 
       allow create: if isSignedIn()
+        && request.resource.data.pairId == pairId
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.size() > 0
         && request.resource.data.memberUids is list
         && request.resource.data.memberUids.size() == 2
         && request.auth.uid in request.resource.data.memberUids
         && request.resource.data.transmitterUid != request.resource.data.listenerUid
         && request.resource.data.transmitterUid in request.resource.data.memberUids
         && request.resource.data.listenerUid in request.resource.data.memberUids
-        && request.resource.data.status == 'active';
+        && request.resource.data.status == 'active'
+        && exists(/databases/$(database)/documents/pairInvites/$(request.resource.data.inviteCode))
+        && inviteBefore().used == false
+        && request.time < inviteBefore().expiresAt
+        && inviteBefore().creatorUid != request.auth.uid
+        && inviteBefore().creatorUid in request.resource.data.memberUids
+        && inviteAfter().used == true
+        && inviteAfter().usedByUid == request.auth.uid
+        && inviteAfter().pairId == pairId
+        && (
+          (
+            inviteBefore().creatorRole == 'transmitter'
+            && request.resource.data.transmitterUid == inviteBefore().creatorUid
+            && request.resource.data.listenerUid == request.auth.uid
+          )
+          || (
+            inviteBefore().creatorRole == 'listener'
+            && request.resource.data.listenerUid == inviteBefore().creatorUid
+            && request.resource.data.transmitterUid == request.auth.uid
+          )
+        );
 
       // Either member may revoke (unpair) the connection.
       allow update: if isPairMember(resource.data)

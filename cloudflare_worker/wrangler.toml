@@ -48,3 +48,4 @@ migrations_dir = "migrations"
 #   npx wrangler secret put TURN_KEY_API_TOKEN
 #   npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
 #   npx wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON

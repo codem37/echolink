@@ -366,6 +366,14 @@ class LocationSyncService {
     _onChanged?.call();
   }
 
+  Future<void> clearLocalCache(String pairId) async {
+    await _localDb.deletePairRecords(pairId);
+    _pendingCount = 0;
+    _lastRecord = null;
+    _lastUploadedAt = null;
+    _onChanged?.call();
+  }
+
   Future<bool> deleteAllPairLocationData({
     required String pairId,
     required Future<String?> Function() getIdToken,
@@ -374,11 +382,7 @@ class LocationSyncService {
       pairId: pairId,
       getIdToken: getIdToken,
     );
-    await _localDb.deletePairRecords(pairId);
-    _pendingCount = 0;
-    _lastRecord = null;
-    _lastUploadedAt = null;
-    _onChanged?.call();
+    await clearLocalCache(pairId);
     return remoteOk;
   }
 

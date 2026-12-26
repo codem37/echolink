@@ -465,19 +465,11 @@ void main() {
     expect(find.textContaining('Last upload:'), findsOneWidget);
     expect(find.textContaining('Pending:'), findsOneWidget);
 
-    // Switch to Settings tab and verify Delete confirmation dialog
+    // Switch to Settings tab and verify Delete Location History is hidden for Transmitter
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    final deleteFinder = find.text('Delete Location History');
-    expect(deleteFinder, findsOneWidget);
-    await tester.ensureVisible(deleteFinder);
-    await tester.tap(deleteFinder);
-    await tester.pumpAndSettle();
-    expect(find.text('Delete location history?'), findsOneWidget);
-    await tester.tap(find.text('Delete'));
-    await tester.pumpAndSettle();
+    expect(find.text('Delete Location History'), findsNothing);
     expect(tester.takeException(), isNull);
-    expect(controller.deleteGpsCalls, 1);
   });
 
   testWidgets(

@@ -16,6 +16,24 @@ Private, consent-based, two-person real-time audio streaming app built with Flut
 - **Firebase Configuration**: Add your `google-services.json` (Android) and `GoogleService-Info.plist` (iOS) and deploy `firestore.rules` to activate live cross-device auth, pairing, and WebRTC.
 - **TURN Relay**: Free STUN servers are configured by default; restrictive mobile/corporate networks may require a TURN server (which can incur hosting/bandwidth costs).
 
+## Required Build `--dart-define` & Cloudflare Worker Secrets
+
+### Flutter `--dart-define`
+Pass the Cloudflare Worker `/turn-credentials` endpoint when building or running so TURN relay and quota status are enabled:
+```powershell
+flutter run --dart-define=ECHOLINK_TURN_CREDENTIAL_URL=https://echolink-turn-worker.manohar100323.workers.dev/turn-credentials
+```
+Without `ECHOLINK_TURN_CREDENTIAL_URL`, the app runs in STUN-only fallback mode.
+
+### Cloudflare Worker Secrets (`wrangler secret put`)
+Configure these encrypted secrets in `cloudflare_worker/` (never commit values):
+- `TURN_KEY_ID` — Cloudflare Realtime TURN key ID
+- `TURN_KEY_API_TOKEN` — Cloudflare Realtime TURN API token
+- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID (TURN analytics)
+- `CLOUDFLARE_API_TOKEN` — Cloudflare API token with TURN analytics read access
+- `FIREBASE_PROJECT_ID` — Firebase project ID (`echolink-7a0c8`)
+- `FIREBASE_SERVICE_ACCOUNT_JSON` — Service account JSON for Android FCM `/ping` delivery
+
 ## Quick Start (Windows PowerShell)
 ```powershell
 cd C:\Users\manoh\.gemini\antigravity\scratch\echolink
