@@ -124,6 +124,16 @@ export async function verifyFirebaseIdToken(
  * Verifies that [uid] belongs to active pair [pairId] using Firestore REST API
  * with the caller's own Firebase ID token (respecting Firestore Security Rules).
  */
+export class FirestoreAuthError extends Error {
+  constructor(
+    message: string,
+    public readonly status: 403 | 503,
+  ) {
+    super(message);
+    this.name = 'FirestoreAuthError';
+  }
+}
+
 export async function verifyFirestorePairMembership(params: {
   projectId: string;
   pairId: string;
@@ -146,18 +156,23 @@ export async function verifyFirestorePairMembership(params: {
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
     `/databases/(default)/documents/pairs/${encodeURIComponent(pairId)}`;
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+  } catch {
+    throw new FirestoreAuthError('Firestore authorization check temporarily unavailable', 503);
+  }
 
   if (res.status === 403 || res.status === 404) {
-    throw new Error('Forbidden: pair not found or caller is not a pair member');
+    throw new FirestoreAuthError('Forbidden: pair not found or caller is not a pair member', 403);
   }
   if (!res.ok) {
-    throw new Error(`Firestore authorization check failed (HTTP ${res.status})`);
+    throw new FirestoreAuthError(`Firestore authorization check failed (HTTP ${res.status})`, 503);
   }
 
   const doc = (await res.json()) as {
@@ -178,13 +193,13 @@ export async function verifyFirestorePairMembership(params: {
     .filter((s) => s.length > 0);
 
   if (status !== 'active') {
-    throw new Error('Forbidden: pair is not active');
+    throw new FirestoreAuthError('Forbidden: pair is not active', 403);
   }
   if (memberUids.length !== 2 || !memberUids.includes(uid)) {
-    throw new Error('Forbidden: caller is not an authorized member of this pair');
+    throw new FirestoreAuthError('Forbidden: caller is not an authorized member of this pair', 403);
   }
   if (!transmitterUid || !listenerUid || transmitterUid === listenerUid) {
-    throw new Error('Forbidden: invalid pair role configuration');
+    throw new FirestoreAuthError('Forbidden: invalid pair role configuration', 403);
   }
 
   const pair = { pairId, transmitterUid, listenerUid, status };

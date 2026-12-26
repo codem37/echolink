@@ -158,6 +158,80 @@ service cloud.firestore {
 
         allow delete: if false;
       }
+
+      // Partner tone preferences: readable by active pair members, writable only by owner (default off).
+      match /pingPrefs/{uid} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['allowPartnerTones', 'updatedAt'])
+          && request.resource.data.allowPartnerTones is bool;
+
+        allow delete: if false;
+      }
+
+      // Partner tones/pings: active pair, sender is the other member, target allows tones, >= 5s apart, no client delete.
+      match /pings/{targetUid} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.resource.data.keys().hasOnly(['senderUid', 'pingId', 'sentAt'])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.pingId is string
+          && request.resource.data.pingId.size() > 0
+          && request.resource.data.sentAt == request.time
+          && targetUid in parentPair().memberUids
+          && targetUid != request.auth.uid
+          && exists(/databases/$(database)/documents/pairs/$(pairId)/pingPrefs/$(targetUid))
+          && get(/databases/$(database)/documents/pairs/$(pairId)/pingPrefs/$(targetUid)).data.allowPartnerTones == true
+          && (
+            !exists(/databases/$(database)/documents/pairs/$(pairId)/pings/$(targetUid))
+            || resource.data.sentAt == null
+            || request.time >= resource.data.sentAt + duration.value(5, 's')
+          );
+
+        allow delete: if false;
+      }
+
+      // Android FCM push tokens for background/closed tone delivery (owner-managed; deleted on unpair/sign-out).
+      match /pushTokens/{uid} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.platform == 'android';
+
+        allow delete: if isSignedIn()
+          && isPairMember(parentPair())
+          && request.auth.uid == uid;
+      }
     }
 
     // Live WebRTC signaling sessions keyed by deterministic pairId (no audio stored).

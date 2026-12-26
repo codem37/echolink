@@ -20,8 +20,10 @@ import UIKit
   private let callObserver = CXCallObserver()
   private var activeCallUUID: UUID?
   private var pendingCallKitAnswer = false
+  private var endingCallFromApp = false
   private var voipRegistry: PKPushRegistry?
   private var voipPushTokenHex: String?
+  private var tonePlayer: AVAudioPlayer?
 
   override func application(
     _ application: UIApplication,
@@ -76,6 +78,9 @@ import UIKit
           result(self?.voipPushTokenHex)
         case "isExternalCallActive":
           result(self?.hasActiveExternalCall() ?? false)
+        case "playBundledTone":
+          self?.playBundledTone()
+          result(nil)
         default:
           result(FlutterMethodNotImplemented)
         }
@@ -114,6 +119,20 @@ import UIKit
       return true
     } catch {
       return false
+    }
+  }
+
+  private func playBundledTone() {
+    let key = FlutterDartProject.lookupKey(forAsset: "assets/sounds/echolink_tone.wav")
+    guard let path = Bundle.main.path(forResource: key, ofType: nil) else { return }
+    let url = URL(fileURLWithPath: path)
+    do {
+      let player = try AVAudioPlayer(contentsOf: url)
+      tonePlayer = player
+      player.prepareToPlay()
+      player.play()
+    } catch {
+      // Ignore tone playback errors if audio session is unavailable.
     }
   }
 
@@ -198,8 +217,13 @@ import UIKit
   private func endActiveCallKitCall() {
     guard let uuid = activeCallUUID else { return }
     activeCallUUID = nil
+    endingCallFromApp = true
     let action = CXEndCallAction(call: uuid)
-    callController.request(CXTransaction(action: action), completion: { _ in })
+    callController.request(CXTransaction(action: action)) { [weak self] error in
+      if error != nil {
+        self?.endingCallFromApp = false
+      }
+    }
   }
 
   func pushRegistry(
@@ -274,8 +298,12 @@ import UIKit
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     activeCallUUID = nil
     pendingCallKitAnswer = false
+    let initiatedByApp = endingCallFromApp
+    endingCallFromApp = false
     deactivateAudioSession()
-    audioChannel?.invokeMethod("onStopSharingRequested", arguments: nil)
+    if !initiatedByApp {
+      audioChannel?.invokeMethod("onStopSharingRequested", arguments: nil)
+    }
     action.fulfill()
   }
 

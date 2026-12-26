@@ -234,6 +234,14 @@ class PlatformAudioService {
     } on PlatformException {}
   }
 
+  Future<void> playBundledTone() async {
+    if (kIsWeb) return;
+    try {
+      await _channel.invokeMethod<void>('playBundledTone');
+    } on MissingPluginException {
+    } on PlatformException {}
+  }
+
   /// Starts the Android foreground microphone service (with ongoing
   /// notification + Stop button) or configures iOS AVAudioSession for
   /// playAndRecord + Bluetooth.

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -64,7 +65,9 @@ class ShareLocationSheet extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               sharing
-                  ? 'Your live GPS location is being shared with $partnerName (adaptive 5–10s target interval when OS permits).'
+                  ? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                      ? 'Your live GPS location is being shared with $partnerName (updates when you move 10m+).'
+                      : 'Your live GPS location is being shared with $partnerName (adaptive 5–10s target interval when OS permits).')
                   : 'Share your live GPS location and route with $partnerName independently of voice or video calls.',
               style: const TextStyle(
                 fontSize: 13,

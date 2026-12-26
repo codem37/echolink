@@ -8,10 +8,12 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   query,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -350,5 +352,105 @@ test('Paired users can initiate, accept, and end voice/video calls; outsiders ar
       callType: 'voice',
       callState: 'ringing',
     }),
+  );
+});
+
+test('pingPrefs are owner-writable and pings enforce target opt-in, 5s cooldown, and no delete', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+  const dbStranger = testEnv.authenticatedContext('uid_c').firestore();
+
+  // Partner cannot write uid_b's pingPrefs
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pingPrefs', 'uid_b'), {
+      allowPartnerTones: true,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Target uid_b has not allowed tones yet -> ping fails
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pings', 'uid_b'), {
+      senderUid: 'uid_a',
+      pingId: 'ping_1',
+      sentAt: serverTimestamp(),
+    }),
+  );
+
+  // uid_b enables partner tones
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pingPrefs', 'uid_b'), {
+      allowPartnerTones: true,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Self-ping is denied
+  await assertFails(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pings', 'uid_b'), {
+      senderUid: 'uid_b',
+      pingId: 'ping_self',
+      sentAt: serverTimestamp(),
+    }),
+  );
+
+  // Outsider ping is denied
+  await assertFails(
+    setDoc(doc(dbStranger, 'pairs', 'pair_active', 'pings', 'uid_b'), {
+      senderUid: 'uid_c',
+      pingId: 'ping_bad',
+      sentAt: serverTimestamp(),
+    }),
+  );
+
+  // Valid ping from uid_a to uid_b succeeds
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pings', 'uid_b'), {
+      senderUid: 'uid_a',
+      pingId: 'ping_1',
+      sentAt: serverTimestamp(),
+    }),
+  );
+
+  // Immediate second ping within 5s fails rate limit
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pings', 'uid_b'), {
+      senderUid: 'uid_a',
+      pingId: 'ping_2',
+      sentAt: serverTimestamp(),
+    }),
+  );
+
+  // Client delete is denied
+  await assertFails(
+    deleteDoc(doc(dbA, 'pairs', 'pair_active', 'pings', 'uid_b')),
+  );
+  await assertFails(
+    deleteDoc(doc(dbB, 'pairs', 'pair_active', 'pings', 'uid_b')),
+  );
+});
+
+test('pushTokens are owner-writable and owner-deletable for Android', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a'), {
+      token: 'fcm_token_abc',
+      platform: 'android',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertFails(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pushTokens', 'uid_a'), {
+      token: 'fcm_token_bad',
+      platform: 'android',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertSucceeds(
+    deleteDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a')),
   );
 });

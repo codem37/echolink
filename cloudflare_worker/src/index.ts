@@ -12,6 +12,7 @@ import {
   getAccountD1QuotaSnapshot,
 } from './d1_repository';
 import { getD1QuotaConfig, handleLocationRoute } from './location_routes';
+import { handlePingRoute } from './ping_routes';
 import {
   evaluateQuotaStatus,
   getMonthKeyUtc,
@@ -29,6 +30,7 @@ export interface Env {
   CLOUDFLARE_ACCOUNT_ID: string;
   CLOUDFLARE_ANALYTICS_API_TOKEN: string;
   FIREBASE_PROJECT_ID: string;
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   MONTHLY_LIMIT_GB?: string;
   WARNING_GB?: string;
   CRITICAL_GB?: string;
@@ -80,8 +82,9 @@ export default {
     const isTurnRoute =
       url.pathname === '/turn-status' || url.pathname === '/turn-credentials';
     const isLocationRoute = url.pathname.startsWith('/location/');
+    const isPingRoute = url.pathname === '/ping';
 
-    if (!isTurnRoute && !isLocationRoute) {
+    if (!isTurnRoute && !isLocationRoute && !isPingRoute) {
       return jsonResponse({ error: 'Not found' }, 404);
     }
 
@@ -107,6 +110,16 @@ export default {
 
     if (isLocationRoute) {
       return handleLocationRoute({
+        request,
+        env,
+        uid,
+        idToken: token,
+        corsHeaders: corsHeaders(),
+      });
+    }
+
+    if (isPingRoute) {
+      return handlePingRoute({
         request,
         env,
         uid,

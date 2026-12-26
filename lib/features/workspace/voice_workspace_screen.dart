@@ -309,8 +309,11 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                       SharedMapView(
                         onBackToVoice: () => setState(() => _showMap = false),
                       )
-                    else
+                    else ...[
                       activeVoicePanel,
+                      const SizedBox(height: 14),
+                      _PartnerToneCard(controller: controller),
+                    ],
                   ],
                 ),
               ),
@@ -417,6 +420,74 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
               : mainBody,
         );
       },
+    );
+  }
+}
+
+class _PartnerToneCard extends StatelessWidget {
+  const _PartnerToneCard({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.notifications_active_outlined,
+                  size: 18,
+                  color: AppColors.accent,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Partner Tone Alert',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                  ),
+                  onPressed:
+                      controller.isBusy ? null : controller.sendPartnerTone,
+                  icon: const Icon(Icons.volume_up_rounded, size: 17),
+                  label: const Text('Send tone'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Allow partner tones',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              value: controller.allowPartnerTones,
+              onChanged: controller.setAllowPartnerTones,
+            ),
+            if (controller.pingStatusMessage != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                controller.pingStatusMessage!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: controller.pingStatusMessage == 'Sent'
+                      ? AppColors.accent
+                      : AppColors.danger,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

@@ -11,6 +11,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -46,14 +47,14 @@ class EchoLinkApplication : Application() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        // Ignore transient focus loss caused by flutter_webrtc's own AudioDeviceModule
+        // Ignore brief transient focus loss caused by flutter_webrtc's own AudioDeviceModule
         // requesting focus in the same process right as EchoLink starts a voice session.
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT &&
             startedActivityCount > 0 &&
-            (System.currentTimeMillis() - lastVoiceStartMs) < 1500L
+            (System.currentTimeMillis() - lastVoiceStartMs) < 400L
         ) {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (am.mode == AudioManager.MODE_IN_COMMUNICATION) {
+            if (am.mode == AudioManager.MODE_IN_COMMUNICATION && ownsAudioMode) {
                 Log.d(TAG, "Ignoring in-process WebRTC startup focus transition.")
                 return@OnAudioFocusChangeListener
             }
@@ -248,7 +249,7 @@ class EchoLinkApplication : Application() {
                     }
                     "reactivateAudioSession" -> {
                         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                        if (am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_RINGTONE) {
+                        if (isExternalCallActive()) {
                             result.success(false)
                         } else {
                             val ok = requestVoiceAudioFocus()
@@ -267,6 +268,10 @@ class EchoLinkApplication : Application() {
                     "setAudioRoute" -> {
                         val route = call.argument<String>("route") ?: "earpiece"
                         applyAudioRoute(route)
+                        result.success(null)
+                    }
+                    "playBundledTone" -> {
+                        playBundledTone()
                         result.success(null)
                     }
                     "getVoiceServiceState" -> {
@@ -393,6 +398,20 @@ class EchoLinkApplication : Application() {
             audioManager.mode = AudioManager.MODE_NORMAL
         }
         ownsAudioMode = false
+    }
+
+    private fun playBundledTone() {
+        try {
+            val mp = MediaPlayer.create(this, R.raw.echolink_tone) ?: return
+            mp.setOnCompletionListener { it.release() }
+            mp.setOnErrorListener { player, _, _ ->
+                player.release()
+                true
+            }
+            mp.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to play bundled tone: ${e.message}")
+        }
     }
 
     private fun applyAudioRoute(route: String) {

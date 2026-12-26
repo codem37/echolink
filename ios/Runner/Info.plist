@@ -40,7 +40,6 @@
 	<array>
 		<string>audio</string>
 		<string>location</string>
-		<string>voip</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

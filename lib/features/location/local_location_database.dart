@@ -78,9 +78,9 @@ class LocalLocationDatabase {
     if (ids.isEmpty) return;
     final db = await database;
     final placeholders = List.filled(ids.length, '?').join(',');
-    await db.rawUpdate(
-      'UPDATE location_queue SET sync_status = ? WHERE id IN ($placeholders)',
-      [LocationSyncStatus.synced.name, ...ids],
+    await db.rawDelete(
+      'DELETE FROM location_queue WHERE id IN ($placeholders) OR sync_status = ?',
+      [...ids, LocationSyncStatus.synced.name],
     );
   }
 

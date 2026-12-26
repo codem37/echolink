@@ -11,6 +11,7 @@
  */
 
 import {
+  FirestoreAuthError,
   invalidatePairAuthCache,
   verifyFirestorePairMembership,
 } from './auth';
@@ -121,7 +122,8 @@ export async function handleLocationRoute(params: {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Authorization failed';
-    return json({ error: msg }, 403);
+    const status = err instanceof FirestoreAuthError ? err.status : 503;
+    return json({ error: msg }, status);
   }
 
   // POST /location/current -> Inserts single live fix into location_history (no duplicate location_current write)

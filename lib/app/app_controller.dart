@@ -15,6 +15,7 @@ import '../models/pairing_models.dart';
 import '../models/session_models.dart';
 import '../models/turn_quota_status.dart';
 import '../services/audio/microphone_consent_service.dart';
+import '../services/audio/partner_ping_service.dart';
 import '../services/audio/platform_audio_service.dart';
 import '../services/authentication/auth_service.dart';
 import '../services/calls/call_signaling_service.dart';
@@ -33,6 +34,7 @@ class AppController extends ChangeNotifier {
     LocationSyncService? locationSyncService,
     MicrophoneConsentService? microphoneConsentService,
     CallSignalingService? callSignalingService,
+    PartnerPingService? partnerPingService,
   })  : _authService = authService,
         _pairingService = pairingService,
         _webRtcService = webRtcService,
@@ -46,6 +48,11 @@ class AppController extends ChangeNotifier {
             (firebaseConfigured
                 ? FirestoreCallSignalingService()
                 : LocalCallSignalingService()),
+        _partnerPingService = partnerPingService ??
+            PartnerPingService(
+              platformAudioService: platformAudioService,
+              getFirebaseIdToken: authService.getIdToken,
+            ),
         _locationSyncService = locationSyncService ??
             LocationSyncService(
               localDb: LocalLocationDatabase(),
@@ -63,6 +70,7 @@ class AppController extends ChangeNotifier {
   final LocationSyncService _locationSyncService;
   final MicrophoneConsentService _microphoneConsentService;
   final CallSignalingService _callSignalingService;
+  final PartnerPingService _partnerPingService;
 
   StreamSubscription<AppUser?>? _authSub;
   StreamSubscription<PairConnection?>? _pairSub;
@@ -111,6 +119,10 @@ class AppController extends ChangeNotifier {
   bool _isFrontCamera = true;
   String? _errorMessage;
   String? _infoMessage;
+  bool _isAppForeground = true;
+  bool _allowPartnerTones = false;
+  bool _partnerAllowsTones = false;
+  String? _pingStatusMessage;
 
   AppUser? get user => _user;
   PairConnection? get activePair => _activePair;
@@ -165,6 +177,9 @@ class AppController extends ChangeNotifier {
       _locationPermissionStatus;
   String? get errorMessage => _errorMessage;
   String? get infoMessage => _infoMessage;
+  bool get allowPartnerTones => _allowPartnerTones;
+  bool get partnerAllowsTones => _partnerAllowsTones;
+  String? get pingStatusMessage => _pingStatusMessage;
 
   bool get isPaired => _activePair != null && _activePair!.isActive;
 
@@ -255,6 +270,7 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     };
     _platformAudioService.onAppLifecycleChanged = (state) async {
+      _isAppForeground = state == 'foreground';
       if (state == 'background') {
         _webRtcService.pauseVideoForBackground();
       } else if (state == 'foreground' && _callState != EchoCallState.held) {
@@ -423,6 +439,24 @@ class AppController extends ChangeNotifier {
                 ),
               );
             }
+            _partnerPingService.startListening(
+              pairId: pair.pairId,
+              myUid: nextUser.uid,
+              partnerUid: partnerUid,
+              isAppForeground: () => _isAppForeground,
+              onMyPrefChanged: (enabled) {
+                _allowPartnerTones = enabled;
+                notifyListeners();
+              },
+              onPartnerPrefChanged: (enabled) {
+                _partnerAllowsTones = enabled;
+                notifyListeners();
+              },
+            );
+            unawaited(_partnerPingService.registerAndroidPushToken(
+              pairId: pair.pairId,
+              uid: nextUser.uid,
+            ));
             _sessionSub =
                 _webRtcService.watchPairSession(pair.pairId).listen((session) {
               _activeSession = session;
@@ -540,6 +574,15 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final u = _user;
+    final pair = _activePair;
+    if (u != null && pair != null) {
+      await _partnerPingService.deleteAndroidPushToken(
+        pairId: pair.pairId,
+        uid: u.uid,
+      );
+    }
+    await _partnerPingService.stopListening();
     await stopLocationSharing();
     await stopSharing();
     await stopListening();
@@ -619,8 +662,16 @@ class AppController extends ChangeNotifier {
 
   Future<bool> unpair() async {
     return _runGuarded(() async {
+      final u = _user;
       final pair = _activePair;
       if (pair == null) return;
+      if (u != null) {
+        await _partnerPingService.deleteAndroidPushToken(
+          pairId: pair.pairId,
+          uid: u.uid,
+        );
+      }
+      await _partnerPingService.stopListening();
       await stopLocationSharing();
       await stopSharing();
       await stopListening();
@@ -1209,6 +1260,7 @@ class AppController extends ChangeNotifier {
       _activeCall = created;
       _callState = EchoCallState.ringing;
       unawaited(_platformAudioService.reportOutgoingCall(partnerName: partnerName));
+      unawaited(_platformAudioService.setNativeAudioRoute(_audioOutputRoute.name));
 
       if (pair.transmitterUid == u.uid) {
         await _webRtcService.startTransmitterSession(
@@ -1292,6 +1344,7 @@ class AppController extends ChangeNotifier {
       _isMyMicMuted = false;
       _isLocalMuted = false;
       _callDuration = Duration.zero;
+      unawaited(_platformAudioService.setNativeAudioRoute(_audioOutputRoute.name));
 
       await _callSignalingService.updateCallState(
         pairId: pair.pairId,
@@ -1447,10 +1500,69 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setAllowPartnerTones(bool enabled) async {
+    final u = _user;
+    final pair = _activePair;
+    if (u == null || pair == null || !pair.isActive) return;
+    _allowPartnerTones = enabled;
+    notifyListeners();
+    try {
+      await _partnerPingService.setAllowPartnerTones(
+        pairId: pair.pairId,
+        uid: u.uid,
+        enabled: enabled,
+      );
+    } catch (e) {
+      _pingStatusMessage = 'Could not update preference: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> sendPartnerTone() async {
+    final u = _user;
+    final pair = _activePair;
+    if (u == null || pair == null || !pair.isActive) {
+      _pingStatusMessage = 'Failed: Sign in and pair first.';
+      notifyListeners();
+      return;
+    }
+    if (!_partnerAllowsTones) {
+      _pingStatusMessage = 'Failed: Partner has disabled tones.';
+      notifyListeners();
+      return;
+    }
+    try {
+      final result = await _partnerPingService.sendTone(
+        pairId: pair.pairId,
+        senderUid: u.uid,
+        targetUid: pair.partnerUidForUid(u.uid),
+      );
+      _pingStatusMessage = result;
+    } catch (e) {
+      final raw = e.toString();
+      if (raw.contains('permission-denied')) {
+        _pingStatusMessage =
+            'Failed: Partner tones disabled or wait 5 seconds.';
+      } else {
+        _pingStatusMessage = 'Failed: $raw';
+      }
+    }
+    notifyListeners();
+  }
+
   Future<void> _stopAllMediaOnUnpair() async {
     _isSharing = false;
     _isListening = false;
     _isLocalMuted = false;
+    final u = _user;
+    final pair = _activePair;
+    if (u != null && pair != null) {
+      unawaited(_partnerPingService.deleteAndroidPushToken(
+        pairId: pair.pairId,
+        uid: u.uid,
+      ));
+    }
+    await _partnerPingService.stopListening();
     await _webRtcService.disposeSession();
     await _platformAudioService.stopAudioSession();
     await stopLocationSharing();
