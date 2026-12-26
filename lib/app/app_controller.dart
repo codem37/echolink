@@ -566,7 +566,7 @@ class AppController extends ChangeNotifier {
     required String displayName,
   }) async {
     return _runGuarded(() async {
-      await _authService.registerWithEmail(
+      _user = await _authService.registerWithEmail(
         email: email,
         password: password,
         displayName: displayName,
@@ -601,6 +601,8 @@ class AppController extends ChangeNotifier {
   Future<PairInvite?> createPairingInvite({required PairRole myRole}) async {
     PairInvite? created;
     await _runGuarded(() async {
+      final latest = _authService.currentUser;
+      if (latest != null) _user = latest;
       final u = _user;
       if (u == null) throw StateError('Sign in required.');
       created = await _pairingService.createInvite(
@@ -631,6 +633,8 @@ class AppController extends ChangeNotifier {
 
   Future<bool> acceptInvite(String code) async {
     return _runGuarded(() async {
+      final latest = _authService.currentUser;
+      if (latest != null) _user = latest;
       final u = _user;
       if (u == null) throw StateError('Sign in required.');
       final pair = await _pairingService.acceptInvite(
