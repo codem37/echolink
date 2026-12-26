@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -24,24 +26,44 @@ class SharedMapView extends StatefulWidget {
   State<SharedMapView> createState() => _SharedMapViewState();
 }
 
-class _SharedMapViewState extends State<SharedMapView> {
+class _SharedMapViewState extends State<SharedMapView>
+    with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   bool _showListView = false;
   double _zoom = 14.0;
   LocationRecord? _selectedRecord;
   String _searchFilter = '';
+  Timer? _refreshTimer;
+  bool _isForeground = true;
+  bool _hasCenteredOnFirstCoord = false;
+  bool _userPanned = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      context.read<AppController>().refreshMapLocations();
+    });
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || !_isForeground) return;
       context.read<AppController>().refreshMapLocations();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    if (_isForeground && mounted) {
+      context.read<AppController>().refreshMapLocations();
+    }
+  }
+
+  @override
   void dispose() {
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _mapController.dispose();
     super.dispose();
   }
@@ -95,6 +117,19 @@ class _SharedMapViewState extends State<SharedMapView> {
     final mapCenter = activePoint != null
         ? LatLng(activePoint.latitude, activePoint.longitude)
         : const LatLng(20.5937, 78.9629);
+
+    if (activePoint != null && !_hasCenteredOnFirstCoord && !_userPanned) {
+      _hasCenteredOnFirstCoord = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _userPanned) return;
+        try {
+          _mapController.move(
+            LatLng(activePoint.latitude, activePoint.longitude),
+            _zoom,
+          );
+        } catch (_) {}
+      });
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,6 +202,28 @@ class _SharedMapViewState extends State<SharedMapView> {
                     color: AppColors.textSecondary,
                   ),
                 ),
+                if (controller.locationPermissionStatus != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Background location: ${controller.locationPermissionStatus!.backgroundGranted ? 'Granted' : 'Not granted'}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: controller.locationPermissionStatus!.backgroundGranted
+                          ? AppColors.success
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+                if (controller.d1QuotaStatus != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -237,6 +294,24 @@ class _SharedMapViewState extends State<SharedMapView> {
                           : const Icon(Icons.refresh_rounded, size: 16),
                       label: const Text('Refresh'),
                     ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: controller.openLocationAppSettings,
+                      icon: const Icon(Icons.settings_outlined, size: 16),
+                      label: const Text('Location Settings'),
+                    ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: controller.openBatteryOptimizationSettings,
+                        icon: const Icon(Icons.battery_saver_rounded, size: 16),
+                        label: const Text('Battery Settings'),
+                      ),
                   ],
                 ),
               ],
@@ -274,6 +349,29 @@ class _SharedMapViewState extends State<SharedMapView> {
                     ),
                     onPressed: controller.requestLocationPermission,
                     child: const Text('Grant'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (controller.locationError != null) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  const Icon(Icons.gps_off_rounded, color: AppColors.danger),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      controller.locationError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.danger,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -322,6 +420,11 @@ class _SharedMapViewState extends State<SharedMapView> {
                       initialZoom: activePoint != null ? _zoom : 4.0,
                       minZoom: 3.0,
                       maxZoom: 19.0,
+                      onPositionChanged: (_, hasGesture) {
+                        if (hasGesture) {
+                          _userPanned = true;
+                        }
+                      },
                     ),
                     children: [
                       TileLayer(
@@ -349,16 +452,16 @@ class _SharedMapViewState extends State<SharedMapView> {
                                 remoteCurrent.latitude,
                                 remoteCurrent.longitude,
                               ),
-                              width: 44,
-                              height: 44,
+                              width: 96,
+                              height: 58,
                               child: GestureDetector(
                                 onTap: () => setState(
                                   () => _selectedRecord = remoteCurrent,
                                 ),
-                                child: const Icon(
-                                  Icons.location_on_rounded,
-                                  color: AppColors.accent,
-                                  size: 38,
+                                child: _LabeledMapMarker(
+                                  label: partnerName,
+                                  color: AppColors.partner,
+                                  icon: Icons.location_on_rounded,
                                 ),
                               ),
                             ),
@@ -368,16 +471,16 @@ class _SharedMapViewState extends State<SharedMapView> {
                                 localCurrent.latitude,
                                 localCurrent.longitude,
                               ),
-                              width: 36,
-                              height: 36,
+                              width: 96,
+                              height: 58,
                               child: GestureDetector(
                                 onTap: () => setState(
                                   () => _selectedRecord = localCurrent,
                                 ),
-                                child: const Icon(
-                                  Icons.my_location_rounded,
+                                child: const _LabeledMapMarker(
+                                  label: 'You',
                                   color: AppColors.accent,
-                                  size: 28,
+                                  icon: Icons.my_location_rounded,
                                 ),
                               ),
                             ),
@@ -495,6 +598,28 @@ class _SharedMapViewState extends State<SharedMapView> {
                     color: AppColors.textSecondary,
                   ),
                 ),
+                if (controller.locationPermissionStatus != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Background location: ${controller.locationPermissionStatus!.backgroundGranted ? 'Granted' : 'Not granted'}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: controller.locationPermissionStatus!.backgroundGranted
+                          ? AppColors.success
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+                if (controller.d1QuotaStatus != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                   if (filteredHistory.isEmpty)
                     const Padding(
@@ -575,6 +700,46 @@ class _MapControlButton extends StatelessWidget {
         icon: Icon(icon, size: 18, color: AppColors.textPrimary),
         onPressed: onPressed,
       ),
+    );
+  }
+}
+
+class _LabeledMapMarker extends StatelessWidget {
+  const _LabeledMapMarker({
+    required this.label,
+    required this.color,
+    required this.icon,
+  });
+
+  final String label;
+  final Color color;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.background.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: color),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ),
+        Icon(icon, color: color, size: 28),
+      ],
     );
   }
 }

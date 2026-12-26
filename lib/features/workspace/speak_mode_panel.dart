@@ -42,7 +42,6 @@ class SpeakModePanel extends StatelessWidget {
           partnerSharing: false,
           phase: phase,
           statusLine: statusLine,
-          errorLine: controller.errorMessage,
           toneSentTick: toneSentTick,
         ),
         const SizedBox(height: 12),

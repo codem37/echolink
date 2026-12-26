@@ -30,7 +30,6 @@ class MicrophoneConsentCard extends StatelessWidget {
     final partnerConsent = controller.partnerMicrophoneConsent;
     final myEnabled = myConsent?.microphoneConsentEnabled ?? false;
     final partnerEnabled = partnerConsent?.microphoneConsentEnabled ?? false;
-    final pendingRequests = controller.pendingMicrophoneRequests;
 
     return Card(
       child: Padding(
@@ -167,53 +166,6 @@ class MicrophoneConsentCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (pendingRequests.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.accent),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '$partnerName requested a voice session',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () => controller.respondToMicRequest(
-                              pendingRequests.first,
-                              accept: true,
-                            ),
-                            child: const Text('Accept'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => controller.respondToMicRequest(
-                              pendingRequests.first,
-                              accept: false,
-                            ),
-                            child: const Text('Decline'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
           ],
         ),
       ),

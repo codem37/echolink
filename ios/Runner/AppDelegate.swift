@@ -558,7 +558,7 @@ import UIKit
       manager.distanceFilter = 10
       manager.pausesLocationUpdatesAutomatically = false
       manager.allowsBackgroundLocationUpdates = true
-      manager.showsBackgroundLocationIndicator = false
+      manager.showsBackgroundLocationIndicator = true
       isLocationSharingActive = true
       manager.startUpdatingLocation()
       result(true)

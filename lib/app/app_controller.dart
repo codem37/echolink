@@ -123,6 +123,7 @@ class AppController extends ChangeNotifier {
   bool _allowPartnerTones = false;
   bool _partnerAllowsTones = false;
   String? _pingStatusMessage;
+  Timer? _pingStatusTimer;
 
   AppUser? get user => _user;
   PairConnection? get activePair => _activePair;
@@ -339,6 +340,10 @@ class AppController extends ChangeNotifier {
       _myConsent = null;
       _partnerConsent = null;
       _pendingMicRequests = const [];
+      _allowPartnerTones = false;
+      _partnerAllowsTones = false;
+      _pingStatusMessage = null;
+      unawaited(_partnerPingService.stopListening());
 
       if (nextUser != null) {
         refreshTurnStatus();
@@ -361,6 +366,10 @@ class AppController extends ChangeNotifier {
           _myConsent = null;
           _partnerConsent = null;
           _pendingMicRequests = const [];
+          _allowPartnerTones = false;
+          _partnerAllowsTones = false;
+          _pingStatusMessage = null;
+          unawaited(_partnerPingService.stopListening());
           if (pair != null && pair.isActive) {
             final partnerUid = pair.partnerUidForUid(nextUser.uid);
             _callSub = _callSignalingService
@@ -733,10 +742,16 @@ class AppController extends ChangeNotifier {
       final pair = _activePair;
       if (pair == null) return;
       await stopLocationSharing();
-      await _locationSyncService.deleteAllPairLocationData(
+      final deleted = await _locationSyncService.deleteAllPairLocationData(
         pairId: pair.pairId,
         getIdToken: _authService.getIdToken,
       );
+      if (!deleted) {
+        throw StateError(
+          _locationSyncService.lastError ??
+              'Could not delete server location history.',
+        );
+      }
       _infoMessage = 'Location history and current location deleted.';
       _remoteCurrentLocation = null;
       _remoteLocationHistory = const [];
@@ -754,6 +769,13 @@ class AppController extends ChangeNotifier {
     _locationPermissionStatus =
         await LocationPermissions.requestProgressivePermissions();
     notifyListeners();
+  }
+
+  /// Requests camera permission and refreshes permission state.
+  Future<bool> requestCameraPermission() async {
+    final ok = await _platformAudioService.requestCameraPermission();
+    await refreshPermissions();
+    return ok;
   }
 
   /// Fetches real D1 current + history locations for the shared Map View.
@@ -976,8 +998,14 @@ class AppController extends ChangeNotifier {
     if (u == null || pair == null) return;
     if (pair.transmitterUid == u.uid) {
       await startSharing();
+    } else if (_isListening) {
+      await enableTwoWayMic();
     } else if (_activeSession != null && _activeSession!.isActive) {
       await startListening(enableTwoWayMic: true);
+    } else {
+      _errorMessage =
+          'No active session to join. Ask your partner to start sharing first.';
+      notifyListeners();
     }
   }
 
@@ -1508,6 +1536,9 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     if (enabled) {
       unawaited(ensurePingNotificationsInitialized());
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(requestNotificationPermission());
+      }
     }
     try {
       await _partnerPingService.setAllowPartnerTones(
@@ -1516,22 +1547,32 @@ class AppController extends ChangeNotifier {
         enabled: enabled,
       );
     } catch (e) {
-      _pingStatusMessage = 'Could not update preference: $e';
-      notifyListeners();
+      _setPingStatus('Could not update preference: $e');
     }
+  }
+
+  void _setPingStatus(String? message) {
+    _pingStatusTimer?.cancel();
+    _pingStatusTimer = null;
+    _pingStatusMessage = message;
+    if (message != null) {
+      _pingStatusTimer = Timer(const Duration(seconds: 4), () {
+        _pingStatusMessage = null;
+        notifyListeners();
+      });
+    }
+    notifyListeners();
   }
 
   Future<void> sendPartnerTone() async {
     final u = _user;
     final pair = _activePair;
     if (u == null || pair == null || !pair.isActive) {
-      _pingStatusMessage = 'Failed: Sign in and pair first.';
-      notifyListeners();
+      _setPingStatus('Failed: Sign in and pair first.');
       return;
     }
     if (!_partnerAllowsTones) {
-      _pingStatusMessage = 'Failed: Partner has disabled tones.';
-      notifyListeners();
+      _setPingStatus('Failed: Partner has disabled tones.');
       return;
     }
     try {
@@ -1540,17 +1581,15 @@ class AppController extends ChangeNotifier {
         senderUid: u.uid,
         targetUid: pair.partnerUidForUid(u.uid),
       );
-      _pingStatusMessage = result;
+      _setPingStatus(result);
     } catch (e) {
       final raw = e.toString();
       if (raw.contains('permission-denied')) {
-        _pingStatusMessage =
-            'Failed: Partner tones disabled or wait 5 seconds.';
+        _setPingStatus('Failed: Partner tones disabled or wait 5 seconds.');
       } else {
-        _pingStatusMessage = 'Failed: $raw';
+        _setPingStatus('Failed: $raw');
       }
     }
-    notifyListeners();
   }
 
   Future<void> _stopAllMediaOnUnpair() async {
@@ -1591,6 +1630,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _quotaTimer?.cancel();
     _callDurationTimer?.cancel();
+    _pingStatusTimer?.cancel();
     _authSub?.cancel();
     _pairSub?.cancel();
     _sessionSub?.cancel();

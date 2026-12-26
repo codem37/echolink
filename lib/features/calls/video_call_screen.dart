@@ -133,6 +133,51 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
               ),
             ),
             // Movable local PiP camera preview
+            if (controller.errorMessage != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                top: 72,
+                child: Card(
+                  color: AppColors.background.withValues(alpha: 0.94),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(color: AppColors.danger),
+                  ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: AppColors.danger,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            controller.errorMessage!,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Dismiss error',
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: AppColors.danger,
+                          ),
+                          onPressed: controller.clearMessages,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               right: _pipRight,
               top: _pipTop,

@@ -66,6 +66,48 @@ class VoiceCallScreen extends StatelessWidget {
                   children: [
                     Column(
                       children: [
+                        if (controller.errorMessage != null) ...[
+                          Card(
+                            color: AppColors.danger.withValues(alpha: 0.14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: const BorderSide(color: AppColors.danger),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 8),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.error_outline_rounded,
+                                    size: 18,
+                                    color: AppColors.danger,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      controller.errorMessage!,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.danger,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Dismiss error',
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: AppColors.danger,
+                                    ),
+                                    onPressed: controller.clearMessages,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         const SizedBox(height: 12),
                         CircleAvatar(
                           radius: 52,

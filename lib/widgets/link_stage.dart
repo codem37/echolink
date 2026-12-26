@@ -532,6 +532,10 @@ class TalkPrimaryControls extends StatefulWidget {
     required this.onMutePressed,
     required this.speakerOn,
     required this.onSpeakerPressed,
+    this.muteIcon = Icons.mic_off_rounded,
+    this.unmuteIcon = Icons.mic_rounded,
+    this.muteTooltip = 'Mute',
+    this.unmuteTooltip = 'Unmute',
   });
 
   final bool isLive;
@@ -543,6 +547,10 @@ class TalkPrimaryControls extends StatefulWidget {
   final VoidCallback onMutePressed;
   final bool speakerOn;
   final VoidCallback onSpeakerPressed;
+  final IconData muteIcon;
+  final IconData unmuteIcon;
+  final String muteTooltip;
+  final String unmuteTooltip;
 
   @override
   State<TalkPrimaryControls> createState() => _TalkPrimaryControlsState();
@@ -603,8 +611,8 @@ class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           _SmallRoundControl(
-            tooltip: widget.isMuted ? 'Unmute' : 'Mute',
-            icon: widget.isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+            tooltip: widget.isMuted ? widget.unmuteTooltip : widget.muteTooltip,
+            icon: widget.isMuted ? widget.muteIcon : widget.unmuteIcon,
             active: widget.isMuted,
             onPressed: widget.onMutePressed,
           ),

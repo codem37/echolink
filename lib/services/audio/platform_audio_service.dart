@@ -10,11 +10,13 @@ class EchoPermissionStatus {
     required this.microphoneGranted,
     required this.notificationsGranted,
     required this.bluetoothGranted,
+    this.cameraGranted = false,
   });
 
   final bool microphoneGranted;
   final bool notificationsGranted;
   final bool bluetoothGranted;
+  final bool cameraGranted;
 }
 
 /// Structured iOS/OS audio interruption event.
@@ -107,6 +109,7 @@ class PlatformAudioService {
       );
     }
     final mic = await Permission.microphone.isGranted;
+    final cam = await Permission.camera.isGranted;
     final notif = Platform.isAndroid
         ? await Permission.notification.isGranted
         : true;
@@ -117,6 +120,7 @@ class PlatformAudioService {
       microphoneGranted: mic,
       notificationsGranted: notif,
       bluetoothGranted: bt,
+      cameraGranted: cam,
     );
   }
 

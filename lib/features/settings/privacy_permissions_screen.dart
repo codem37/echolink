@@ -18,7 +18,9 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<AppController>().refreshPermissions();
+      final ctrl = context.read<AppController>();
+      ctrl.refreshPermissions();
+      ctrl.refreshLocationPermissions();
     });
   }
 
@@ -55,6 +57,24 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
                       subtitle: 'Used only when Person A taps Start Sharing.',
                       granted: perms.microphoneGranted,
                       onRequest: controller.requestMicrophonePermission,
+                    ),
+                    const Divider(height: 20),
+                    _PermissionTile(
+                      icon: Icons.videocam_rounded,
+                      title: 'Camera',
+                      subtitle: 'Used only during Video Calls when camera is on.',
+                      granted: perms.cameraGranted,
+                      onRequest: controller.requestCameraPermission,
+                    ),
+                    const Divider(height: 20),
+                    _PermissionTile(
+                      icon: Icons.location_on_rounded,
+                      title: 'Location',
+                      subtitle:
+                          'Used only when you tap Share Location on the Map tab.',
+                      granted: controller.locationPermissionStatus?.foregroundGranted ??
+                          false,
+                      onRequest: controller.requestLocationPermission,
                     ),
                     const Divider(height: 20),
                     _PermissionTile(
@@ -135,7 +155,7 @@ class _PermissionTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool granted;
-  final Future<bool> Function() onRequest;
+  final Future<void> Function() onRequest;
 
   @override
   Widget build(BuildContext context) {

@@ -9,9 +9,6 @@ import '../../widgets/echolink_widgets.dart';
 import '../../widgets/microphone_consent_card.dart';
 import '../../widgets/turn_usage_card.dart';
 import '../calls/active_call_banner.dart';
-import '../calls/incoming_call_overlay.dart';
-import '../calls/video_call_screen.dart';
-import '../calls/voice_call_screen.dart';
 import '../settings/connection_status_screen.dart';
 import '../settings/privacy_permissions_screen.dart';
 import 'listen_mode_panel.dart';
@@ -127,16 +124,6 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
       );
     }
 
-    if (controller.callState.isActive && !controller.isCallMinimized) {
-      if (controller.callState == EchoCallState.incoming) {
-        return const IncomingCallOverlay();
-      }
-      if (controller.activeCallType == EchoCallType.video) {
-        return const VideoCallScreen();
-      }
-      return const VoiceCallScreen();
-    }
-
     final isTransmitter = pair.roleForUid(user.uid) == PairRole.transmitter;
     final partnerName = pair.partnerNameForUid(user.uid);
     final pendingReq = controller.pendingMicrophoneRequests.isNotEmpty
@@ -150,6 +137,48 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
         final banners = <Widget>[
           if (!controller.firebaseConfigured) ...[
             const LocalPreviewBanner(),
+            const SizedBox(height: 12),
+          ],
+          if (controller.errorMessage != null) ...[
+            Card(
+              color: AppColors.danger.withValues(alpha: 0.14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: const BorderSide(color: AppColors.danger),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: AppColors.danger,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        controller.errorMessage!,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.danger,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Dismiss error',
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: AppColors.danger,
+                      ),
+                      onPressed: controller.clearMessages,
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
           ],
           if (controller.infoMessage != null) ...[
@@ -506,6 +535,7 @@ class _SettingsTabContent extends StatelessWidget {
         TurnUsageCard(
           status: controller.turnQuotaStatus,
           endpointConfigured: controller.isTurnEndpointConfigured,
+          onRefresh: controller.refreshTurnStatus,
         ),
         const SizedBox(height: 16),
         OutlinedButton.icon(
