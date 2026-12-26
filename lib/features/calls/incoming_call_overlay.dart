@@ -70,7 +70,7 @@ class IncomingCallOverlay extends StatelessWidget {
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.danger,
-                        foregroundColor: Colors.white,
+                        foregroundColor: AppColors.background,
                       ),
                       onPressed: controller.rejectIncomingCall,
                       icon: const Icon(Icons.call_end_rounded),
@@ -82,7 +82,7 @@ class IncomingCallOverlay extends StatelessWidget {
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: AppColors.accent,
-                        foregroundColor: const Color(0xFF04170B),
+                        foregroundColor: AppColors.background,
                       ),
                       onPressed: controller.isBusy
                           ? null

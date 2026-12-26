@@ -96,7 +96,7 @@ class TurnUsageCard extends StatelessWidget {
         stateLabel = 'NORMAL';
         break;
       case TurnWarningLevel.orange:
-        stateColor = AppColors.warning;
+        stateColor = AppColors.accent;
         stateLabel = 'WARNING';
         break;
       case TurnWarningLevel.red:
@@ -175,8 +175,8 @@ class TurnUsageCard extends StatelessWidget {
                   q.reason!,
                   style: TextStyle(
                     color: q.warningLevel == TurnWarningLevel.orange
-                        ? AppColors.warning
-                        : const Color(0xFFFCA5A5),
+                        ? AppColors.accent
+                        : AppColors.danger,
                     fontSize: 12.5,
                     height: 1.4,
                   ),

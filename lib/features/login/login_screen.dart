@@ -131,7 +131,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           width: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Color(0xFF04170B),
+                            color: AppColors.background,
                           ),
                         )
                       : const Text('Sign In'),
@@ -180,7 +180,7 @@ class _ErrorBanner extends StatelessWidget {
       ),
       child: Text(
         message,
-        style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
+        style: const TextStyle(color: AppColors.danger, fontSize: 13),
       ),
     );
   }

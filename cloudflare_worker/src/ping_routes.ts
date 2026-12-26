@@ -9,6 +9,7 @@ import { FirestoreAuthError, verifyFirestorePairMembership } from './auth';
 export interface PingEnv {
   FIREBASE_PROJECT_ID: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  TURN_QUOTA?: DurableObjectNamespace;
 }
 
 interface ServiceAccountJson {
@@ -18,6 +19,7 @@ interface ServiceAccountJson {
 }
 
 const pingRateLimitMap = new Map<string, number>();
+const sentPingIdMemory = new Set<string>();
 const PING_MIN_INTERVAL_MS = 5000;
 
 let cachedFcmAccessToken: { token: string; expiresAtMs: number } | null = null;
@@ -38,12 +40,6 @@ export async function handlePingRoute(params: {
 
   if (request.method !== 'POST') {
     return json({ error: 'Method not allowed. Use POST.' }, 405);
-  }
-
-  const now = Date.now();
-  const lastPingMs = pingRateLimitMap.get(uid) ?? 0;
-  if (now - lastPingMs < PING_MIN_INTERVAL_MS) {
-    return json({ error: 'Wait at least 5 seconds between tones.' }, 429);
   }
 
   let body: { pairId?: unknown; targetUid?: unknown; pingId?: unknown };
@@ -106,6 +102,7 @@ export async function handlePingRoute(params: {
   if (!pingDoc.ok) {
     return json({ error: pingDoc.error }, pingDoc.status);
   }
+  const now = Date.now();
   const senderUid = pingDoc.fields?.senderUid?.stringValue ?? '';
   const storedPingId = pingDoc.fields?.pingId?.stringValue ?? '';
   const sentAtIso = pingDoc.fields?.sentAt?.timestampValue ?? '';
@@ -117,6 +114,36 @@ export async function handlePingRoute(params: {
     Math.abs(now - sentAtMs) > 30_000
   ) {
     return json({ error: 'No recent matching ping found for caller.' }, 403);
+  }
+
+  // Enforce at-most-once delivery & 5s rate limit persistently via Durable Object (or fallback map in tests)
+  if (env.TURN_QUOTA) {
+    const id = env.TURN_QUOTA.idFromName('global-turn-quota');
+    const stub = env.TURN_QUOTA.get(id);
+    const claimRes = await stub.fetch('https://quota/ping-claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, pingId }),
+    });
+    if (claimRes.status === 429) {
+      return json({ error: 'Wait at least 5 seconds between tones.' }, 429);
+    }
+    if (claimRes.status === 409) {
+      return json({ sent: false, duplicate: true, reason: 'Ping already sent.' }, 200);
+    }
+    if (!claimRes.ok) {
+      return json({ error: 'Failed to claim ping delivery.' }, 503);
+    }
+  } else {
+    const lastPingMs = pingRateLimitMap.get(uid) ?? 0;
+    if (now - lastPingMs < PING_MIN_INTERVAL_MS) {
+      return json({ error: 'Wait at least 5 seconds between tones.' }, 429);
+    }
+    if (sentPingIdMemory.has(pingId)) {
+      return json({ sent: false, duplicate: true, reason: 'Ping already sent.' }, 200);
+    }
+    sentPingIdMemory.add(pingId);
+    pingRateLimitMap.set(uid, now);
   }
 
   // Fetch target Android FCM token
@@ -137,8 +164,6 @@ export async function handlePingRoute(params: {
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return json({ error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured.' }, 503);
   }
-
-  pingRateLimitMap.set(uid, now);
 
   const accessToken = await getFcmAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
   const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;

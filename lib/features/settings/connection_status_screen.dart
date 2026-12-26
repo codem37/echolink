@@ -25,15 +25,15 @@ class ConnectionStatusScreen extends StatelessWidget {
         phaseBadge = 'MEDIA SESSION ACTIVE · CONNECTED';
         break;
       case WebRtcConnectionPhase.connecting:
-        phaseColor = AppColors.warning;
+        phaseColor = AppColors.accent;
         phaseBadge = 'CONNECTING';
         break;
       case WebRtcConnectionPhase.reconnecting:
-        phaseColor = AppColors.warning;
+        phaseColor = AppColors.accent;
         phaseBadge = 'RECONNECTING';
         break;
       case WebRtcConnectionPhase.interrupted:
-        phaseColor = AppColors.warning;
+        phaseColor = AppColors.accent;
         phaseBadge = 'AUDIO INTERRUPTED';
         break;
       case WebRtcConnectionPhase.failed:
@@ -172,7 +172,7 @@ class ConnectionStatusScreen extends StatelessWidget {
                   padding: const EdgeInsets.all(16),
                   child: Text(
                     diag.lastError!,
-                    style: const TextStyle(color: AppColors.warning),
+                    style: const TextStyle(color: AppColors.accent),
                   ),
                 ),
               ),

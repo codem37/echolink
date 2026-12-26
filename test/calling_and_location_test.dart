@@ -10,7 +10,6 @@ import 'package:echolink/features/location/local_location_database.dart';
 import 'package:echolink/features/location/location_repository.dart';
 import 'package:echolink/features/location/location_service.dart';
 import 'package:echolink/features/location/location_sync_service.dart';
-import 'package:echolink/features/workspace/share_location_sheet.dart';
 import 'package:echolink/features/workspace/voice_workspace_screen.dart';
 import 'package:echolink/models/app_user.dart';
 import 'package:echolink/models/pairing_models.dart';
@@ -302,7 +301,7 @@ void main() {
     minCtrl.dispose();
   });
 
-  testWidgets('Workspace quick actions and ShareLocationSheet render without overflow',
+  testWidgets('Workspace Talk and Map tabs render without overflow',
       (WidgetTester tester) async {
     final controller = _CallTestController();
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -321,15 +320,12 @@ void main() {
 
     expect(find.text('Voice Call'), findsOneWidget);
     expect(find.text('Video Call'), findsOneWidget);
-    expect(find.text('Share Location'), findsOneWidget);
-    expect(find.text('View on Map'), findsOneWidget);
+    expect(find.text('Send tone'), findsOneWidget);
 
-    await tester.tap(find.text('Share Location'));
+    await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
-    expect(find.byType(ShareLocationSheet), findsOneWidget);
-    expect(find.text('Share Live Location'), findsOneWidget);
-    expect(find.text('Start Sharing'), findsAtLeastNWidgets(1));
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Live Location Map'), findsOneWidget);
+    expect(find.text('Share Location'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.binding.setSurfaceSize(null);

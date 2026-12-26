@@ -1506,6 +1506,9 @@ class AppController extends ChangeNotifier {
     if (u == null || pair == null || !pair.isActive) return;
     _allowPartnerTones = enabled;
     notifyListeners();
+    if (enabled) {
+      unawaited(ensurePingNotificationsInitialized());
+    }
     try {
       await _partnerPingService.setAllowPartnerTones(
         pairId: pair.pairId,

@@ -18,6 +18,14 @@ const String _androidPingChannelName = 'Partner Tone';
 /// In-memory + cross-handler deduplicator for incoming partner pings.
 class PingDeduplicator {
   final Set<String> _seenIds = <String>{};
+  Duration _serverClockOffset = Duration.zero;
+
+  Duration get serverClockOffset => _serverClockOffset;
+
+  void updateServerClockOffset(DateTime serverTime, {DateTime? localNow}) {
+    final local = (localNow ?? DateTime.now()).toUtc();
+    _serverClockOffset = serverTime.toUtc().difference(local);
+  }
 
   bool shouldProcess({
     required String pingId,
@@ -27,8 +35,10 @@ class PingDeduplicator {
   }) {
     if (pingId.isEmpty) return false;
     if (_seenIds.contains(pingId)) return false;
-    final current = now ?? DateTime.now();
-    if (sentAt != null && current.difference(sentAt).abs() > maxAge) {
+    final estimatedServerNow =
+        (now ?? DateTime.now()).toUtc().add(_serverClockOffset);
+    if (sentAt != null &&
+        estimatedServerNow.difference(sentAt.toUtc()).abs() > maxAge) {
       return false;
     }
     _seenIds.add(pingId);
@@ -97,6 +107,9 @@ Future<void> handleAndroidPingRemoteMessage(
   final sentAt = sentAtMs != null
       ? DateTime.fromMillisecondsSinceEpoch(sentAtMs, isUtc: true)
       : null;
+  if (message.sentTime != null) {
+    sharedPingDeduplicator.updateServerClockOffset(message.sentTime!);
+  }
 
   if (!sharedPingDeduplicator.shouldProcess(pingId: pingId, sentAt: sentAt)) {
     return;
@@ -173,7 +186,12 @@ class PartnerPingService {
         .doc(myUid)
         .snapshots()
         .listen((snap) {
-      final enabled = snap.data()?['allowPartnerTones'] == true;
+      final data = snap.data();
+      final enabled = data?['allowPartnerTones'] == true;
+      final updatedAt = data?['updatedAt'];
+      if (!snap.metadata.isFromCache && updatedAt is Timestamp) {
+        sharedPingDeduplicator.updateServerClockOffset(updatedAt.toDate());
+      }
       onMyPrefChanged(enabled);
     });
 
@@ -221,6 +239,7 @@ class PartnerPingService {
               presentAlert: false,
               presentBadge: false,
               presentSound: true,
+              sound: 'echolink_tone.wav',
             ),
           ),
         );

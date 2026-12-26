@@ -259,7 +259,7 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                         const Text(
                           'LOCAL PREVIEW SHORTCUT',
                           style: TextStyle(
-                            color: AppColors.warning,
+                            color: AppColors.accent,
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 1.1,

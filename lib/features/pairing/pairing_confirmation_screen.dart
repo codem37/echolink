@@ -109,7 +109,7 @@ class PairingConfirmationScreen extends StatelessWidget {
                         width: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.2,
-                          color: Color(0xFF04170B),
+                          color: AppColors.background,
                         ),
                       )
                     : const Text('Confirm & Pair'),

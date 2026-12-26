@@ -41,7 +41,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     final route = controller.audioOutputRoute;
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: Stack(
           children: [
@@ -93,7 +93,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                 children: [
                   IconButton.filled(
                     style: IconButton.styleFrom(
-                      backgroundColor: Colors.black54,
+                      backgroundColor: AppColors.surface,
                     ),
                     tooltip: 'Minimize Video Call',
                     icon: const Icon(Icons.keyboard_arrow_down_rounded),
@@ -127,7 +127,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                     label: controller.callState.label.toUpperCase(),
                     color: controller.callState == EchoCallState.connected
                         ? AppColors.accent
-                        : AppColors.warning,
+                        : AppColors.accent,
                   ),
                 ],
               ),
@@ -242,7 +242,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                           IconButton.filled(
                             style: IconButton.styleFrom(
                               backgroundColor: AppColors.danger,
-                              foregroundColor: Colors.white,
+                              foregroundColor: AppColors.background,
                               minimumSize: const Size(52, 52),
                             ),
                             tooltip: 'End Call',

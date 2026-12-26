@@ -205,6 +205,24 @@ export default {
  * Strongly consistent, single-threaded Durable Object holding the central
  * monthly TURN quota state, analytics sync timestamp, and issued credentials.
  */
+export function prunePingMaps(
+  claimMap: Record<string, number>,
+  lastMap: Record<string, number>,
+  nowMs: number,
+  ttlMs = 5 * 60 * 1000,
+): void {
+  for (const [k, ts] of Object.entries(claimMap)) {
+    if (nowMs - ts > ttlMs) {
+      delete claimMap[k];
+    }
+  }
+  for (const [k, ts] of Object.entries(lastMap)) {
+    if (nowMs - ts > ttlMs) {
+      delete lastMap[k];
+    }
+  }
+}
+
 export class TurnQuotaCoordinator {
   constructor(
     private readonly state: DurableObjectState,
@@ -215,6 +233,46 @@ export class TurnQuotaCoordinator {
     const url = new URL(request.url);
     const now = new Date();
     let stored = await this.loadAndRolloverMonth(now);
+
+    if (url.pathname === '/ping-claim') {
+      const { uid, pingId } = (await request.json()) as {
+        uid: string;
+        pingId: string;
+      };
+      const nowMs = Date.now();
+      const claimMap =
+        (await this.state.storage.get<Record<string, number>>('pingClaims')) ??
+        {};
+      const lastMap =
+        (await this.state.storage.get<Record<string, number>>('pingLastMs')) ??
+        {};
+
+      prunePingMaps(claimMap, lastMap, nowMs);
+
+      const lastUidMs = lastMap[uid] ?? 0;
+      if (nowMs - lastUidMs < 5000) {
+        return new Response(
+          JSON.stringify({ ok: false, reason: 'rate_limited' }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (claimMap[pingId] !== undefined) {
+        return new Response(
+          JSON.stringify({ ok: false, reason: 'duplicate_ping' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      claimMap[pingId] = nowMs;
+      lastMap[uid] = nowMs;
+      await this.state.storage.put('pingClaims', claimMap);
+      await this.state.storage.put('pingLastMs', lastMap);
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
 
     if (url.pathname === '/sync') {
       stored = await this.syncAnalyticsIfNeeded(stored, now, true);

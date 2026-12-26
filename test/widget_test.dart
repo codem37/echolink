@@ -436,6 +436,7 @@ void main() {
               theme: AppTheme.darkTheme,
               home: const VoiceWorkspaceScreen(
                 initialMode: VoiceWorkspaceMode.speak,
+                initialTabIndex: 1,
               ),
             ),
           ),
@@ -445,32 +446,77 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
 
-    final shareGpsFinder = find.text('Share GPS');
-    final deleteFinder = find.text('Delete');
-    expect(shareGpsFinder, findsOneWidget);
-    expect(deleteFinder, findsOneWidget);
+    final shareLocationFinder = find.text('Share Location');
+    expect(shareLocationFinder, findsOneWidget);
 
-    await tester.ensureVisible(shareGpsFinder);
-    await tester.tap(shareGpsFinder);
+    await tester.ensureVisible(shareLocationFinder);
+    await tester.tap(shareLocationFinder);
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(controller.startGpsCalls, 1);
-    expect(find.text('Stop GPS'), findsOneWidget);
+    expect(find.text('Stop Sharing'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Stop GPS'));
-    await tester.tap(find.text('Stop GPS'));
+    await tester.ensureVisible(find.text('Stop Sharing'));
+    await tester.tap(find.text('Stop Sharing'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(controller.stopGpsCalls, 1);
-    expect(find.text('Share GPS'), findsOneWidget);
-
-    await tester.ensureVisible(deleteFinder);
-    await tester.tap(deleteFinder);
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    expect(controller.deleteGpsCalls, 1);
+    expect(find.text('Share Location'), findsOneWidget);
     expect(find.textContaining('Last upload:'), findsOneWidget);
     expect(find.textContaining('Pending:'), findsOneWidget);
+
+    // Switch to Settings tab and verify Delete confirmation dialog
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final deleteFinder = find.text('Delete Location History');
+    expect(deleteFinder, findsOneWidget);
+    await tester.ensureVisible(deleteFinder);
+    await tester.tap(deleteFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete location history?'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(controller.deleteGpsCalls, 1);
+  });
+
+  testWidgets(
+      'VoiceWorkspaceScreen renders without overflow on small phone (320x568) and large text (1.6x)',
+      (WidgetTester tester) async {
+    final controller = _TestTransmitterController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(320, 568),
+          textScaler: TextScaler.linear(1.6),
+        ),
+        child: SizedBox(
+          width: 320,
+          height: 568,
+          child: ChangeNotifierProvider<AppController>.value(
+            value: controller,
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const VoiceWorkspaceScreen(
+                initialMode: VoiceWorkspaceMode.speak,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Map'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 }
 

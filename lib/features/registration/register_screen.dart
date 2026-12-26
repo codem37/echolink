@@ -136,7 +136,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     child: Text(
                       controller.errorMessage!,
                       style: const TextStyle(
-                        color: Color(0xFFFCA5A5),
+                        color: AppColors.danger,
                         fontSize: 13,
                       ),
                     ),
@@ -151,7 +151,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           width: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Color(0xFF04170B),
+                            color: AppColors.background,
                           ),
                         )
                       : const Text('Create Account'),

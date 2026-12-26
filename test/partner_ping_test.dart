@@ -99,6 +99,26 @@ void main() {
       ),
       isFalse,
     );
+
+    // Wrong local phone clock (5 minutes behind server) still works when server offset is synced
+    final wrongLocalClock = now.subtract(const Duration(minutes: 5));
+    dedup.updateServerClockOffset(now, localNow: wrongLocalClock);
+    expect(
+      dedup.shouldProcess(
+        pingId: 'p_skewed_ok',
+        sentAt: now.subtract(const Duration(seconds: 5)),
+        now: wrongLocalClock,
+      ),
+      isTrue,
+    );
+    expect(
+      dedup.shouldProcess(
+        pingId: 'p_skewed_old',
+        sentAt: now.subtract(const Duration(seconds: 40)),
+        now: wrongLocalClock,
+      ),
+      isFalse,
+    );
   });
 
   testWidgets(
@@ -121,7 +141,6 @@ void main() {
     await tester.pump();
 
     expect(find.text('Send tone'), findsOneWidget);
-    expect(find.text('Allow partner tones'), findsOneWidget);
     expect(controller.allowPartnerTones, isFalse);
 
     await tester.ensureVisible(find.text('Send tone'));
@@ -130,5 +149,9 @@ void main() {
 
     expect(find.text('Sent'), findsOneWidget);
     expect(find.text('Heard'), findsNothing);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Allow partner tones'), findsOneWidget);
   });
 }

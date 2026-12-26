@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../../models/pairing_models.dart';
 import '../../widgets/echolink_widgets.dart';
 import '../location/location_model.dart';
 
@@ -140,15 +141,14 @@ class _SharedMapViewState extends State<SharedMapView> {
                       ],
                     ),
                     SegmentedButton<bool>(
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment<bool>(
                           value: false,
-                          icon: Icon(Icons.map_outlined, size: 16),
                           label: Text('Map'),
                         ),
                         ButtonSegment<bool>(
                           value: true,
-                          icon: Icon(Icons.list_rounded, size: 16),
                           label: Text('List'),
                         ),
                       ],
@@ -159,12 +159,53 @@ class _SharedMapViewState extends State<SharedMapView> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (controller.activePair != null &&
+                        controller.user != null &&
+                        controller.activePair!.roleForUid(controller.user!.uid) ==
+                            PairRole.transmitter)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: controller.isLocationSharing
+                              ? AppColors.danger
+                              : AppColors.accent,
+                          foregroundColor: AppColors.background,
+                        ),
+                        onPressed: controller.isBusy
+                            ? null
+                            : () {
+                                if (controller.isLocationSharing) {
+                                  controller.stopLocationSharing();
+                                } else {
+                                  controller.startLocationSharing();
+                                }
+                              },
+                        icon: Icon(
+                          controller.isLocationSharing
+                              ? Icons.location_off_rounded
+                              : Icons.my_location_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          controller.isLocationSharing
+                              ? 'Stop Sharing'
+                              : 'Share Location',
+                        ),
+                      ),
                     StatusPill(
                       label: controller.isLocationSharing
                           ? 'GPS SHARING ON'
@@ -175,14 +216,14 @@ class _SharedMapViewState extends State<SharedMapView> {
                       icon: Icons.my_location_rounded,
                     ),
                     StatusPill(
-                      label: '${history.length} D1 RECORDS',
+                      label: '${history.length} RECORDS',
                       color: history.isNotEmpty
                           ? AppColors.accent
                           : AppColors.textSecondary,
                     ),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
+                        minimumSize: const Size(48, 48),
                       ),
                       onPressed: controller.isLoadingMapLocations
                           ? null
@@ -214,7 +255,7 @@ class _SharedMapViewState extends State<SharedMapView> {
                 children: [
                   const Icon(
                     Icons.location_disabled_rounded,
-                    color: AppColors.warning,
+                    color: AppColors.danger,
                   ),
                   const SizedBox(width: 12),
                   const Expanded(
@@ -335,7 +376,7 @@ class _SharedMapViewState extends State<SharedMapView> {
                                 ),
                                 child: const Icon(
                                   Icons.my_location_rounded,
-                                  color: Colors.lightBlueAccent,
+                                  color: AppColors.accent,
                                   size: 28,
                                 ),
                               ),
@@ -446,7 +487,15 @@ class _SharedMapViewState extends State<SharedMapView> {
                     ),
                     onChanged: (v) => setState(() => _searchFilter = v),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                Text(
+                  'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
                   if (filteredHistory.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),

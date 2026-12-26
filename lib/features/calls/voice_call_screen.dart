@@ -47,7 +47,7 @@ class VoiceCallScreen extends StatelessWidget {
               label: controller.callState.label.toUpperCase(),
               color: controller.callState == EchoCallState.connected
                   ? AppColors.accent
-                  : AppColors.warning,
+                  : AppColors.accent,
             ),
           ),
         ],
@@ -118,7 +118,7 @@ class VoiceCallScreen extends StatelessWidget {
                                   ? 'SPEAKER MUTED'
                                   : route.name.toUpperCase(),
                               color: speakerMuted
-                                  ? AppColors.warning
+                                  ? AppColors.accent
                                   : AppColors.textSecondary,
                             ),
                           ],
@@ -214,7 +214,7 @@ class VoiceCallScreen extends StatelessWidget {
                                               ? Icons.volume_off_rounded
                                               : Icons.hearing_rounded,
                                           color: speakerMuted
-                                              ? AppColors.warning
+                                              ? AppColors.accent
                                               : null,
                                         ),
                                         label: Text(
@@ -242,7 +242,7 @@ class VoiceCallScreen extends StatelessWidget {
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: AppColors.danger,
-                            foregroundColor: Colors.white,
+                            foregroundColor: AppColors.background,
                           ),
                           onPressed: controller.endActiveCall,
                           icon: const Icon(Icons.call_end_rounded),

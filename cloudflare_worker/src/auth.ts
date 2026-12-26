@@ -143,7 +143,7 @@ export async function verifyFirestorePairMembership(params: {
 }): Promise<AuthorizedPair> {
   const { projectId, pairId, uid, idToken, cacheTtlSeconds = 30 } = params;
   if (!pairId || !/^[A-Za-z0-9_-]{3,128}$/.test(pairId)) {
-    throw new Error('Invalid pairId');
+    throw new FirestoreAuthError('Invalid pairId', 403);
   }
 
   const cacheKey = `${pairId}:${uid}`;

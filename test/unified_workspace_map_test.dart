@@ -198,28 +198,22 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('EchoLink · Speak'), findsOneWidget);
+    expect(find.text('EchoLink · Talk'), findsOneWidget);
     expect(find.text('Start Sharing'), findsOneWidget);
 
-    // Switch to Listen mode
-    await tester.tap(find.text('Listen'));
-    await tester.pump();
-    expect(find.text('EchoLink · Listen'), findsOneWidget);
-    expect(find.text('Open Speak Mode'), findsOneWidget);
-
-    // Open Map View from Listen mode, switch Map <-> List, then return -> stays in Listen mode
+    // Open Map tab, switch Map <-> List, then return to Talk
     await tester.tap(find.text('Map'));
     await tester.pump();
-    expect(find.text('EchoLink · Map View'), findsOneWidget);
+    expect(find.text('EchoLink · Map'), findsOneWidget);
     expect(find.text('Live Location Map'), findsOneWidget);
 
     await tester.tap(find.text('List'));
     await tester.pump();
     expect(find.text('12.97160, 77.59460'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Back to Voice Controls'));
+    await tester.tap(find.text('Talk'));
     await tester.pump();
-    expect(find.text('EchoLink · Listen'), findsOneWidget);
+    expect(find.text('EchoLink · Talk'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     controller.dispose();
@@ -240,6 +234,7 @@ void main() {
           theme: ThemeData.dark(),
           home: const VoiceWorkspaceScreen(
             initialMode: VoiceWorkspaceMode.speak,
+            initialTabIndex: 1,
           ),
         ),
       ),

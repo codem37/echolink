@@ -73,7 +73,7 @@ class MicrophoneConsentCard extends StatelessWidget {
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               subtitle: const Text(
-                'Persists across restarts until you turn it off. Revoking stops your outgoing mic immediately.',
+                'Revoking stops your microphone immediately.',
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
               ),
               value: myEnabled,

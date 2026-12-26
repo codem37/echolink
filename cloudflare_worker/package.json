@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "npx tsc --noEmit && npx tsc --target ES2022 --module commonjs --moduleResolution node --outDir .test-dist --noEmit false && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250405.0",

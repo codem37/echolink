@@ -123,9 +123,15 @@ import UIKit
   }
 
   private func playBundledTone() {
-    let key = FlutterDartProject.lookupKey(forAsset: "assets/sounds/echolink_tone.wav")
-    guard let path = Bundle.main.path(forResource: key, ofType: nil) else { return }
-    let url = URL(fileURLWithPath: path)
+    if activeCallUUID != nil || hasActiveExternalCall() {
+      // Skip only during an active phone, VoIP, or EchoLink CallKit call;
+      // AVAudioPlayer can play over active listening or mic sharing without changing AVAudioSession.
+      return
+    }
+    let bundleUrl = Bundle.main.url(forResource: "echolink_tone", withExtension: "wav")
+    let assetKey = FlutterDartProject.lookupKey(forAsset: "assets/sounds/echolink_tone.wav")
+    let assetPath = Bundle.main.path(forResource: assetKey, ofType: nil)
+    guard let url = bundleUrl ?? assetPath.map({ URL(fileURLWithPath: $0) }) else { return }
     do {
       let player = try AVAudioPlayer(contentsOf: url)
       tonePlayer = player
@@ -160,14 +166,6 @@ import UIKit
     provider.setDelegate(self, queue: nil)
     callProvider = provider
     callObserver.setDelegate(self, queue: DispatchQueue.main)
-
-    // Register for PushKit VoIP pushes when entitlements are provisioned.
-    // On free Apple ID / Sideloadly builds without PushKit entitlement, this
-    // safely yields no token without crashing.
-    let registry = PKPushRegistry(queue: DispatchQueue.main)
-    registry.delegate = self
-    registry.desiredPushTypes = [.voIP]
-    voipRegistry = registry
   }
 
   private func hasActiveExternalCall() -> Bool {
