@@ -11,7 +11,7 @@ import 'package:echolink/app/app_controller.dart';
 import 'package:echolink/app/echolink_app.dart';
 import 'package:echolink/core/config/webrtc_config.dart';
 import 'package:echolink/core/theme/app_theme.dart';
-import 'package:echolink/features/transmitter/transmitter_dashboard_screen.dart';
+import 'package:echolink/features/workspace/voice_workspace_screen.dart';
 import 'package:echolink/models/app_user.dart';
 import 'package:echolink/models/pairing_models.dart';
 import 'package:echolink/models/session_models.dart';
@@ -414,7 +414,7 @@ void main() {
   });
 
   testWidgets(
-      'TransmitterDashboardScreen renders Android GPS controls without infinite width or overflow',
+      'VoiceWorkspaceScreen speak mode renders Android GPS controls without infinite width or overflow',
       (WidgetTester tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() {
@@ -434,7 +434,9 @@ void main() {
             value: controller,
             child: MaterialApp(
               theme: AppTheme.darkTheme,
-              home: const TransmitterDashboardScreen(),
+              home: const VoiceWorkspaceScreen(
+                initialMode: VoiceWorkspaceMode.speak,
+              ),
             ),
           ),
         ),

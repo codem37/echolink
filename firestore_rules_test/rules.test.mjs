@@ -1,0 +1,354 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+
+const projectId = 'echolink-rules-test';
+const rulesPath = resolve('..', 'firestore.rules');
+
+let testEnv;
+
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: readFileSync(rulesPath, 'utf8'),
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'pairs', 'pair_active'), {
+      pairId: 'pair_active',
+      memberUids: ['uid_a', 'uid_b'],
+      transmitterUid: 'uid_a',
+      listenerUid: 'uid_b',
+      status: 'active',
+    });
+    await setDoc(doc(db, 'pairs', 'pair_revoked'), {
+      pairId: 'pair_revoked',
+      memberUids: ['uid_a', 'uid_b'],
+      transmitterUid: 'uid_a',
+      listenerUid: 'uid_b',
+      status: 'revoked',
+    });
+  });
+});
+
+test('Only the owner can create or update their own micConsent', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+  const dbStranger = testEnv.authenticatedContext('uid_c').firestore();
+
+  const validConsent = {
+    uid: 'uid_a',
+    pairId: 'pair_active',
+    microphoneConsentEnabled: true,
+    microphoneSystemPermissionGranted: true,
+    microphoneServiceActive: false,
+    microphoneStreamActive: false,
+  };
+
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micConsent', 'uid_a'), validConsent),
+  );
+  // Partner cannot overwrite uid_a's consent
+  await assertFails(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_a'), validConsent),
+  );
+  // Outsider cannot read or write consent
+  await assertFails(
+    getDoc(doc(dbStranger, 'pairs', 'pair_active', 'micConsent', 'uid_a')),
+  );
+  // Partner in active pair CAN read uid_a's consent
+  await assertSucceeds(
+    getDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_a')),
+  );
+});
+
+test('Revoked pair blocks micConsent and micRequests access', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_revoked', 'micConsent', 'uid_a'), {
+      uid: 'uid_a',
+      pairId: 'pair_revoked',
+      microphoneConsentEnabled: true,
+      microphoneSystemPermissionGranted: true,
+      microphoneServiceActive: false,
+      microphoneStreamActive: false,
+    }),
+  );
+});
+
+test('micRequests require target consent enabled and enforce acceptance/revocation rules', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+  const dbStranger = testEnv.authenticatedContext('uid_c').firestore();
+
+  // Target uid_b has not enabled consent yet -> request must fail
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      pairId: 'pair_active',
+      requesterUid: 'uid_a',
+      targetUid: 'uid_b',
+      status: 'pending',
+    }),
+  );
+
+  // uid_b enables standing consent -> request now succeeds
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_b'), {
+      uid: 'uid_b',
+      pairId: 'pair_active',
+      microphoneConsentEnabled: true,
+      microphoneSystemPermissionGranted: true,
+      microphoneServiceActive: false,
+      microphoneStreamActive: false,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      pairId: 'pair_active',
+      requesterUid: 'uid_a',
+      targetUid: 'uid_b',
+      status: 'pending',
+    }),
+  );
+
+  // Requester cannot forge acceptance
+  await assertFails(
+    updateDoc(doc(dbA, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      status: 'accepted',
+    }),
+  );
+
+  // Immutable identity fields cannot be modified on update
+  await assertFails(
+    updateDoc(doc(dbB, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      requesterUid: 'uid_c',
+      status: 'accepted',
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(dbB, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      targetUid: 'uid_c',
+      status: 'accepted',
+    }),
+  );
+
+  // Non-paired outsider cannot read or update requests
+  await assertFails(
+    getDoc(doc(dbStranger, 'pairs', 'pair_active', 'micRequests', 'req_1')),
+  );
+  await assertFails(
+    updateDoc(doc(dbStranger, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      status: 'accepted',
+    }),
+  );
+
+  // uid_b CAN accept while consent is enabled
+  await assertSucceeds(
+    updateDoc(doc(dbB, 'pairs', 'pair_active', 'micRequests', 'req_1'), {
+      status: 'accepted',
+    }),
+  );
+
+  // uid_b revokes consent -> new request fails and accepting another request fails
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micRequests', 'req_pending'), {
+      pairId: 'pair_active',
+      requesterUid: 'uid_a',
+      targetUid: 'uid_b',
+      status: 'pending',
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_b'), {
+      microphoneConsentEnabled: false,
+    }),
+  );
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micRequests', 'req_2'), {
+      pairId: 'pair_active',
+      requesterUid: 'uid_a',
+      targetUid: 'uid_b',
+      status: 'pending',
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(dbB, 'pairs', 'pair_active', 'micRequests', 'req_pending'), {
+      status: 'accepted',
+    }),
+  );
+});
+
+test('Unauthenticated users cannot read or write signaling sessions', async () => {
+  const dbUnauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(dbUnauth, 'sessions', 'pair_active')));
+  await assertFails(
+    setDoc(doc(dbUnauth, 'sessions', 'pair_active'), {
+      pairId: 'pair_active',
+      transmitterUid: 'uid_a',
+      listenerUid: 'uid_b',
+    }),
+  );
+});
+
+test('Listen Live end-to-end Firestore operations succeed for valid active pair', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+
+  // 1. Both users write their own micConsent documents
+  await assertSucceeds(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'micConsent', 'uid_a'), {
+      uid: 'uid_a',
+      pairId: 'pair_active',
+      microphoneConsentEnabled: true,
+      microphoneSystemPermissionGranted: true,
+      microphoneServiceActive: true,
+      microphoneStreamActive: true,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_b'), {
+      uid: 'uid_b',
+      pairId: 'pair_active',
+      microphoneConsentEnabled: false,
+      microphoneSystemPermissionGranted: true,
+      microphoneServiceActive: false,
+      microphoneStreamActive: false,
+    }),
+  );
+
+  // 2. Listener (uid_b) reads pending micRequests and partner consent
+  await assertSucceeds(
+    getDoc(doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_a')),
+  );
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(dbB, 'pairs', 'pair_active', 'micRequests'),
+        where('targetUid', '==', 'uid_b'),
+        where('status', '==', 'pending'),
+      ),
+    ),
+  );
+
+  // 3. Transmitter (uid_a) creates session offer + transmitterIce candidate
+  await assertSucceeds(
+    setDoc(doc(dbA, 'sessions', 'pair_active'), {
+      sessionId: 'pair_active',
+      pairId: 'pair_active',
+      sessionNonce: 'nonce_1',
+      memberUids: ['uid_a', 'uid_b'],
+      transmitterUid: 'uid_a',
+      listenerUid: 'uid_b',
+      status: 'sharing',
+      listenerConnected: false,
+      offer: { sdp: 'v=0 offer', type: 'offer' },
+      answer: null,
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbA, 'sessions', 'pair_active', 'transmitterIce', 'cand_1'), {
+      sessionNonce: 'nonce_1',
+      candidate: 'candidate:1',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+    }),
+  );
+
+  // 4. Listener (uid_b) presses Listen Live: reads session, submits answer, writes listenerIce, reads transmitterIce
+  await assertSucceeds(getDoc(doc(dbB, 'sessions', 'pair_active')));
+  await assertSucceeds(
+    updateDoc(doc(dbB, 'sessions', 'pair_active'), {
+      answer: { sdp: 'v=0 answer', type: 'answer' },
+      listenerConnected: true,
+      status: 'connected',
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbB, 'sessions', 'pair_active', 'listenerIce', 'cand_2'), {
+      sessionNonce: 'nonce_1',
+      candidate: 'candidate:2',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+    }),
+  );
+  await assertSucceeds(
+    getDocs(collection(dbB, 'sessions', 'pair_active', 'transmitterIce')),
+  );
+
+  // 5. Listener updates own micConsent state after joining
+  await assertSucceeds(
+    setDoc(
+      doc(dbB, 'pairs', 'pair_active', 'micConsent', 'uid_b'),
+      {
+        uid: 'uid_b',
+        pairId: 'pair_active',
+        microphoneConsentEnabled: false,
+        microphoneSystemPermissionGranted: true,
+        microphoneServiceActive: true,
+        microphoneStreamActive: false,
+      },
+      { merge: true },
+    ),
+  );
+});
+
+test('Paired users can initiate, accept, and end voice/video calls; outsiders are denied', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+  const dbStranger = testEnv.authenticatedContext('uid_c').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'calls', 'current'), {
+      callId: 'call_1',
+      pairId: 'pair_active',
+      callerUid: 'uid_b',
+      calleeUid: 'uid_a',
+      callType: 'video',
+      callState: 'ringing',
+    }),
+  );
+
+  await assertSucceeds(
+    updateDoc(doc(dbA, 'pairs', 'pair_active', 'calls', 'current'), {
+      callState: 'connected',
+    }),
+  );
+
+  await assertFails(
+    setDoc(doc(dbStranger, 'pairs', 'pair_active', 'calls', 'current'), {
+      callId: 'call_bad',
+      pairId: 'pair_active',
+      callerUid: 'uid_c',
+      calleeUid: 'uid_a',
+      callType: 'voice',
+      callState: 'ringing',
+    }),
+  );
+});

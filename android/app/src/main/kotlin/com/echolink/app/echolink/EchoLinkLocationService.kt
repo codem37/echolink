@@ -217,6 +217,8 @@ class EchoLinkLocationService : Service() {
                 val idToken = intent.getStringExtra(EXTRA_ID_TOKEN) ?: ""
                 if (pairId.isEmpty() || transmitterUid.isEmpty()) {
                     Log.w(TAG, "ACTION_START missing pairId or transmitterUid; stopping.")
+                    enterMinimalForegroundBeforeStop()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -243,6 +245,8 @@ class EchoLinkLocationService : Service() {
                 val isSharing = prefs.getBoolean(KEY_IS_SHARING, false)
                 Log.i(TAG, "onStartCommand(null/recreate): isSharing=$isSharing")
                 if (!isSharing) {
+                    enterMinimalForegroundBeforeStop()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -250,6 +254,8 @@ class EchoLinkLocationService : Service() {
                 val transmitterUid = prefs.getString(KEY_TRANSMITTER_UID, "") ?: ""
                 if (pairId.isEmpty() || transmitterUid.isEmpty()) {
                     prefs.edit().putBoolean(KEY_IS_SHARING, false).apply()
+                    enterMinimalForegroundBeforeStop()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -279,6 +285,24 @@ class EchoLinkLocationService : Service() {
         ioExecutor.shutdownNow()
         dbHelper?.close()
         super.onDestroy()
+    }
+
+    private fun enterMinimalForegroundBeforeStop() {
+        try {
+            ensureChannel()
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not enter minimal location foreground before stop: ${e.message}")
+        }
     }
 
     private fun promoteToForeground(): Boolean {
@@ -386,8 +410,10 @@ class EchoLinkLocationService : Service() {
             }
             val lastKnown = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if (lastKnown != null) {
+            if (lastKnown != null && (System.currentTimeMillis() - lastKnown.time) <= 60_000L) {
                 handleNativeLocation(lastKnown)
+            } else if (lastKnown != null) {
+                Log.i(TAG, "Skipping stale lastKnown location (ageMs=${System.currentTimeMillis() - lastKnown.time}).")
             }
         } catch (se: SecurityException) {
             Log.e(TAG, "SecurityException starting LocationManager updates: ${se.message}")
@@ -525,6 +551,18 @@ class EchoLinkLocationService : Service() {
                     }
                 }
                 if (!uploadResult.ok) {
+                    if (uploadResult.code == 403) {
+                        Log.w(TAG, "Batch upload received HTTP 403 (unpaired/unauthorized); stopping location sharing.")
+                        prefs.edit().putBoolean(KEY_IS_SHARING, false).apply()
+                        lastError = "Location sharing stopped: pair is no longer active."
+                        isServiceRunning = false
+                        stopLocationUpdates()
+                        unregisterNetworkMonitor()
+                        broadcastState()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        break
+                    }
                     Log.w(TAG, "Batch upload failed (size=${batch.size}): ${uploadResult.error}")
                     lastError = uploadResult.error ?: "Upload deferred; pending records preserved."
                     broadcastState()
@@ -820,10 +858,9 @@ class EchoLinkLocationService : Service() {
         fun markSynced(ids: List<String>) {
             if (ids.isEmpty()) return
             val placeholders = ids.joinToString(",") { "?" }
-            val args = arrayOf("synced") + ids.toTypedArray()
             writableDatabase.execSQL(
-                "UPDATE location_queue SET sync_status = ? WHERE id IN ($placeholders)",
-                args
+                "DELETE FROM location_queue WHERE id IN ($placeholders) OR sync_status = 'synced'",
+                ids.toTypedArray()
             )
         }
 

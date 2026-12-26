@@ -159,4 +159,99 @@ class LocationRepository {
       client.close(force: true);
     }
   }
+
+  /// Fetches the paired transmitter's latest coordinate and recent D1 history.
+  Future<
+      ({
+        LocationRecord? current,
+        List<LocationRecord> history,
+        String? error,
+      })> fetchLocationHistory({
+    required String pairId,
+    required Future<String?> Function() getIdToken,
+    int limit = 100,
+  }) async {
+    if (!isConfigured) {
+      return (
+        current: null,
+        history: const <LocationRecord>[],
+        error: 'Worker URL is not configured.',
+      );
+    }
+    final token = await getIdToken();
+    if (token == null || token.isEmpty) {
+      return (
+        current: null,
+        history: const <LocationRecord>[],
+        error: 'Sign in required to load partner locations.',
+      );
+    }
+
+    final client = (_httpClientFactory?.call() ?? HttpClient())
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final uri = Uri.parse(
+        '$_baseUrl/location/history?pairId=${Uri.encodeQueryComponent(pairId)}&limit=$limit',
+      );
+      final req = await client.getUrl(uri);
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final res = await req.close().timeout(const Duration(seconds: 10));
+      final body = await res.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return (
+          current: null,
+          history: const <LocationRecord>[],
+          error: (decoded['error'] as String?) ??
+              'Location fetch failed (HTTP ${res.statusCode}).',
+        );
+      }
+
+      LocationRecord? parseRow(Map<String, dynamic> row) {
+        final normalized = <String, dynamic>{
+          'id': row['id']?.toString() ?? '',
+          'pair_id': (row['pair_id'] ?? row['pairId'] ?? pairId).toString(),
+          'transmitter_user_id': (row['transmitter_user_id'] ??
+                  row['transmitterUserId'] ??
+                  '')
+              .toString(),
+          'latitude': row['latitude'],
+          'longitude': row['longitude'],
+          'accuracy': row['accuracy'] ?? 0,
+          'recorded_at': (row['recorded_at'] ?? row['recordedAt'] ?? '')
+              .toString(),
+          'sync_status': 'synced',
+        };
+        final rec = LocationRecord.fromDbMap(normalized);
+        return rec.isValid ? rec : null;
+      }
+
+      LocationRecord? current;
+      if (decoded['current'] is Map<String, dynamic>) {
+        current = parseRow(decoded['current'] as Map<String, dynamic>);
+      }
+
+      final history = <LocationRecord>[];
+      if (decoded['history'] is List) {
+        for (final item in decoded['history'] as List<dynamic>) {
+          if (item is Map<String, dynamic>) {
+            final parsed = parseRow(item);
+            if (parsed != null) history.add(parsed);
+          }
+        }
+      }
+      if (current == null && history.isNotEmpty) {
+        current = history.first;
+      }
+      return (current: current, history: history, error: null);
+    } catch (e) {
+      return (
+        current: null,
+        history: const <LocationRecord>[],
+        error: e.toString(),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
 }

@@ -16,6 +16,9 @@ class LocationRecord {
     required this.accuracy,
     required this.recordedAt,
     this.syncStatus = LocationSyncStatus.pending,
+    this.sequenceNumber,
+    this.speed,
+    this.altitude,
   });
 
   final String id;
@@ -26,6 +29,9 @@ class LocationRecord {
   final double accuracy;
   final DateTime recordedAt;
   final LocationSyncStatus syncStatus;
+  final int? sequenceNumber;
+  final double? speed;
+  final double? altitude;
 
   bool get isValid {
     if (id.trim().isEmpty || pairId.trim().isEmpty) return false;
@@ -57,6 +63,9 @@ class LocationRecord {
         'longitude': longitude,
         'accuracy': accuracy,
         'recordedAt': recordedAt.toUtc().toIso8601String(),
+        if (sequenceNumber != null) 'sequenceNumber': sequenceNumber,
+        if (speed != null) 'speed': speed,
+        if (altitude != null) 'altitude': altitude,
       };
 
   factory LocationRecord.fromApiJson(Map<String, dynamic> map) {

@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
-import '../features/listener/listener_dashboard_screen.dart';
 import '../features/login/welcome_screen.dart';
 import '../features/pairing/pairing_invitation_screen.dart';
-import '../features/transmitter/transmitter_dashboard_screen.dart';
+import '../features/workspace/voice_workspace_screen.dart';
 import '../models/pairing_models.dart';
 import 'app_controller.dart';
 
@@ -46,8 +45,10 @@ class _AuthAndPairingGate extends StatelessWidget {
       return const PairingInvitationScreen();
     }
 
-    return controller.currentRole == PairRole.transmitter
-        ? const TransmitterDashboardScreen()
-        : const ListenerDashboardScreen();
+    return VoiceWorkspaceScreen(
+      initialMode: controller.currentRole == PairRole.transmitter
+          ? VoiceWorkspaceMode.speak
+          : VoiceWorkspaceMode.listen,
+    );
   }
 }

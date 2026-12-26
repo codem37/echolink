@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../core/config/app_config.dart';
@@ -32,6 +33,14 @@ class WebRtcAudioService {
   RTCPeerConnection? _peerConnection;
   MediaStream? _localStream;
   MediaStream? _remoteStream;
+  final RTCVideoRenderer localRenderer = RTCVideoRenderer();
+  final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
+  bool _renderersInitialized = false;
+  bool _videoCallActive = false;
+  bool _localCameraEnabled = true;
+  bool _usingFrontCamera = true;
+  bool _pausedVideoForBackground = false;
+  final List<RTCRtpSender> _localSenders = [];
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sessionSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _iceSub;
   final List<RTCIceCandidate> _pendingRemoteCandidates = [];
@@ -133,6 +142,7 @@ class WebRtcAudioService {
     required PairConnection pair,
     required String transmitterUid,
     bool forceRelay = false,
+    bool includeVideo = false,
   }) async {
     final db = _db;
     if (db == null) {
@@ -148,6 +158,14 @@ class WebRtcAudioService {
     _activePairId = pair.pairId;
     _manualMicMuted = false;
     _interruptionPausedMic = false;
+    _videoCallActive = includeVideo;
+    _localCameraEnabled = includeVideo;
+    _usingFrontCamera = true;
+    _pausedVideoForBackground = false;
+
+    if (includeVideo) {
+      await _ensureVideoRenderers();
+    }
 
     final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
 
@@ -156,24 +174,48 @@ class WebRtcAudioService {
     final now = DateTime.now();
     final expiresAt = now.add(AppConfig.sessionLifetime);
 
-    // Acquire microphone only when Person A explicitly taps Start Sharing.
+    // Acquire microphone (and camera for video calls) only on explicit user action.
     _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
       'audio': <String, dynamic>{
         'echoCancellation': true,
         'noiseSuppression': true,
         'autoGainControl': true,
       },
-      'video': false,
+      'video': includeVideo
+          ? <String, dynamic>{
+              'facingMode': 'user',
+              'width': <String, dynamic>{'ideal': 640},
+              'height': <String, dynamic>{'ideal': 480},
+            }
+          : false,
     });
+    if (includeVideo && _renderersInitialized) {
+      localRenderer.srcObject = _localStream;
+    }
 
     final pc = await createPeerConnection(iceConfig);
     _peerConnection = pc;
     _remoteDescriptionSet = false;
     _pendingRemoteCandidates.clear();
 
-    for (final track in _localStream!.getAudioTracks()) {
-      await pc.addTrack(track, _localStream!);
+    _localSenders.clear();
+    for (final track in _localStream!.getTracks()) {
+      final sender = await pc.addTrack(track, _localStream!);
+      _localSenders.add(sender);
     }
+
+    pc.onTrack = (RTCTrackEvent event) async {
+      if (event.streams.isNotEmpty) {
+        _remoteStream = event.streams.first;
+        if (_videoCallActive && _renderersInitialized) {
+          remoteRenderer.srcObject = _remoteStream;
+        }
+      }
+      if (event.track.kind == 'audio') {
+        event.track.enabled = !_localMuted;
+        await _applySpeakerphoneRoute();
+      }
+    };
 
     pc.onIceCandidate = (candidate) {
       if (candidate.candidate == null) return;
@@ -194,8 +236,8 @@ class WebRtcAudioService {
     );
 
     final offer = await pc.createOffer(<String, dynamic>{
-      'offerToReceiveAudio': false,
-      'offerToReceiveVideo': false,
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': includeVideo,
     });
     await pc.setLocalDescription(offer);
 
@@ -218,11 +260,25 @@ class WebRtcAudioService {
       'lastUpdatedAt': FieldValue.serverTimestamp(),
     });
 
-    // Listen for Person B's SDP answer matching this sessionNonce.
+    // Listen for Person B's SDP answer or two-way renegotiation requests matching this sessionNonce.
     String? lastAnswerSdp;
+    String? lastRenegotiateNonce;
+    bool sawListenerConnected = false;
     _sessionSub = sessionRef.snapshots().listen((snap) async {
       final data = snap.data();
       if (data == null || data['sessionNonce'] != sessionNonce) return;
+      final listenerConnected = data['listenerConnected'] as bool? ?? false;
+      if (listenerConnected) {
+        sawListenerConnected = true;
+      } else if (sawListenerConnected) {
+        sawListenerConnected = false;
+        _updateDiagnostics(
+          _diagnostics.copyWith(
+            phase: WebRtcConnectionPhase.disconnected,
+            lastError: 'Partner disconnected.',
+          ),
+        );
+      }
       final answerMap = data['answer'] as Map<String, dynamic>?;
       final answerSdp = answerMap?['sdp'] as String?;
       if (answerMap != null && answerSdp != null && answerSdp != lastAnswerSdp) {
@@ -239,6 +295,25 @@ class WebRtcAudioService {
           } catch (_) {}
         }
         _pendingRemoteCandidates.clear();
+      }
+
+      final renegotiateNonce = data['renegotiateNonce'] as String?;
+      if (renegotiateNonce != null && renegotiateNonce != lastRenegotiateNonce) {
+        lastRenegotiateNonce = renegotiateNonce;
+        try {
+          final nextOffer = await pc.createOffer(<String, dynamic>{
+            'offerToReceiveAudio': true,
+            'offerToReceiveVideo': false,
+          });
+          await pc.setLocalDescription(nextOffer);
+          await sessionRef.update(<String, dynamic>{
+            'offer': <String, dynamic>{
+              'sdp': nextOffer.sdp,
+              'type': nextOffer.type,
+            },
+            'lastUpdatedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
       }
     });
 
@@ -270,11 +345,13 @@ class WebRtcAudioService {
   }
 
   /// Person B: Joins an active session published by Person A and receives audio.
-  /// Never captures or activates Person B's microphone.
+  /// Only captures Person B's microphone when [sendLocalAudio] is explicitly true.
   Future<void> joinAsListener({
     required LiveAudioSession session,
     required String listenerUid,
     bool forceRelay = false,
+    bool sendLocalAudio = false,
+    bool includeVideo = false,
   }) async {
     final db = _db;
     if (db == null) {
@@ -290,11 +367,31 @@ class WebRtcAudioService {
     _activePairId = session.pairId;
     _localMuted = false;
     _interruptionPausedMic = false;
+    _videoCallActive = includeVideo;
+    _localCameraEnabled = includeVideo;
+    _usingFrontCamera = true;
+    _pausedVideoForBackground = false;
+    if (includeVideo) {
+      await _ensureVideoRenderers();
+    }
 
     final iceConfig = await _prepareIceConfig(forceRelay: forceRelay);
 
     final sessionRef = db.collection('sessions').doc(session.pairId);
-    final snap = await sessionRef.get();
+    debugPrint(
+      '[EchoLink Firestore] op=get path=sessions/${session.pairId} '
+      'authUid=$listenerUid pairId=${session.pairId}',
+    );
+    final DocumentSnapshot<Map<String, dynamic>> snap;
+    try {
+      snap = await sessionRef.get();
+    } on FirebaseException catch (e) {
+      debugPrint(
+        '[EchoLink Firestore] DENIED op=get path=sessions/${session.pairId} '
+        'authUid=$listenerUid code=${e.code} message=${e.message}',
+      );
+      rethrow;
+    }
     final data = snap.data();
     if (data == null) {
       throw StateError('Live session no longer exists.');
@@ -312,9 +409,39 @@ class WebRtcAudioService {
     _pendingRemoteCandidates.clear();
     _lastHandledOfferSdp = initialOfferSdp;
 
+    if (sendLocalAudio || includeVideo) {
+      _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+        'audio': sendLocalAudio
+            ? <String, dynamic>{
+                'echoCancellation': true,
+                'noiseSuppression': true,
+                'autoGainControl': true,
+              }
+            : false,
+        'video': includeVideo
+            ? <String, dynamic>{
+                'facingMode': 'user',
+                'width': <String, dynamic>{'ideal': 640},
+                'height': <String, dynamic>{'ideal': 480},
+              }
+            : false,
+      });
+      if (includeVideo && _renderersInitialized) {
+        localRenderer.srcObject = _localStream;
+      }
+      _localSenders.clear();
+      for (final track in _localStream!.getTracks()) {
+        final sender = await pc.addTrack(track, _localStream!);
+        _localSenders.add(sender);
+      }
+    }
+
     pc.onTrack = (RTCTrackEvent event) async {
       if (event.streams.isNotEmpty) {
         _remoteStream = event.streams.first;
+        if (_videoCallActive && _renderersInitialized) {
+          remoteRenderer.srcObject = _remoteStream;
+        }
       }
       if (event.track.kind == 'audio') {
         event.track.enabled = !_localMuted;
@@ -324,12 +451,22 @@ class WebRtcAudioService {
 
     pc.onIceCandidate = (candidate) {
       if (candidate.candidate == null) return;
+      debugPrint(
+        '[EchoLink Firestore] op=create path=sessions/${session.pairId}/listenerIce '
+        'authUid=$listenerUid pairId=${session.pairId}',
+      );
       sessionRef.collection('listenerIce').add(<String, dynamic>{
         'sessionNonce': sessionNonce,
         'candidate': candidate.candidate,
         'sdpMid': candidate.sdpMid,
         'sdpMLineIndex': candidate.sdpMLineIndex,
         'createdAt': FieldValue.serverTimestamp(),
+      }).catchError((Object e) {
+        debugPrint(
+          '[EchoLink Firestore] DENIED op=create '
+          'path=sessions/${session.pairId}/listenerIce authUid=$listenerUid err=$e',
+        );
+        throw e;
       });
     };
 
@@ -349,19 +486,32 @@ class WebRtcAudioService {
 
     final answer = await pc.createAnswer(<String, dynamic>{
       'offerToReceiveAudio': true,
-      'offerToReceiveVideo': false,
+      'offerToReceiveVideo': includeVideo,
     });
     await pc.setLocalDescription(answer);
 
-    await sessionRef.update(<String, dynamic>{
-      'answer': <String, dynamic>{
-        'sdp': answer.sdp,
-        'type': answer.type,
-      },
-      'listenerConnected': true,
-      'status': SessionStatus.connected.name,
-      'lastUpdatedAt': FieldValue.serverTimestamp(),
-    });
+    debugPrint(
+      '[EchoLink Firestore] op=update path=sessions/${session.pairId} '
+      'authUid=$listenerUid pairId=${session.pairId} '
+      'txUid=${session.transmitterUid} rxUid=${session.listenerUid}',
+    );
+    try {
+      await sessionRef.update(<String, dynamic>{
+        'answer': <String, dynamic>{
+          'sdp': answer.sdp,
+          'type': answer.type,
+        },
+        'listenerConnected': true,
+        'status': SessionStatus.connected.name,
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      });
+    } on FirebaseException catch (e) {
+      debugPrint(
+        '[EchoLink Firestore] DENIED op=update path=sessions/${session.pairId} '
+        'authUid=$listenerUid code=${e.code} message=${e.message}',
+      );
+      rethrow;
+    }
 
     await _applySpeakerphoneRoute();
 
@@ -421,7 +571,8 @@ class WebRtcAudioService {
     });
   }
 
-  /// Person A: Explicitly mutes/unmutes local microphone without stopping the session.
+  /// Person A or B: Explicitly mutes/unmutes local microphone without stopping
+  /// the session or affecting the partner's microphone.
   void setManualMicMuted(bool muted) {
     _manualMicMuted = muted;
     final effectiveEnabled = !_manualMicMuted && !_interruptionPausedMic;
@@ -431,25 +582,87 @@ class WebRtcAudioService {
     }
   }
 
+  /// Person B: Enables local microphone transmission on an active two-way session.
+  Future<void> enableListenerMicrophone(String pairId) async {
+    final pc = _peerConnection;
+    final db = _db;
+    if (pc == null || db == null) {
+      throw StateError('No active voice session to attach microphone.');
+    }
+    _manualMicMuted = false;
+    if (_localStream == null) {
+      _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+        'audio': <String, dynamic>{
+          'echoCancellation': true,
+          'noiseSuppression': true,
+          'autoGainControl': true,
+        },
+        'video': false,
+      });
+      _localSenders.clear();
+      for (final track in _localStream!.getAudioTracks()) {
+        final sender = await pc.addTrack(track, _localStream!);
+        _localSenders.add(sender);
+      }
+      await db.collection('sessions').doc(pairId).update(<String, dynamic>{
+        'renegotiateNonce': _generateNonce(),
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      });
+    } else {
+      setManualMicMuted(false);
+    }
+  }
+
+  /// Person B: Immediately stops only Person B's local microphone stream,
+  /// removes its RTP sender, and triggers renegotiation without stopping Person A.
+  Future<void> disableListenerMicrophone() async {
+    _manualMicMuted = true;
+    final pc = _peerConnection;
+    if (pc != null && _localSenders.isNotEmpty) {
+      for (final sender in List<RTCRtpSender>.from(_localSenders)) {
+        try {
+          await pc.removeTrack(sender);
+        } catch (_) {}
+      }
+      _localSenders.clear();
+      final db = _db;
+      final pairId = _activePairId;
+      if (db != null && pairId != null) {
+        try {
+          await db.collection('sessions').doc(pairId).update(<String, dynamic>{
+            'renegotiateNonce': _generateNonce(),
+            'lastUpdatedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
+      }
+    }
+    _localSenders.clear();
+    if (_localStream != null) {
+      for (final track in _localStream!.getTracks()) {
+        await track.stop();
+      }
+      await _localStream!.dispose();
+      _localStream = null;
+    }
+  }
+
   /// Called when iOS/OS reports an audio interruption began (call, Siri, alarm).
   /// Immediately pauses mic capture / playback while preserving manual mute state
   /// and keeping Firebase pairing and signaling intact.
   void handleInterruptionBegan({required bool isTransmitter}) {
     _interruptionPausedMic = true;
-    if (isTransmitter) {
-      for (final track in _localStream?.getAudioTracks() ?? const []) {
-        track.enabled = false;
-      }
-    } else {
-      for (final track in _remoteStream?.getAudioTracks() ?? const []) {
-        track.enabled = false;
-      }
+    for (final track in _localStream?.getAudioTracks() ?? const []) {
+      track.enabled = false;
     }
+    for (final track in _remoteStream?.getAudioTracks() ?? const []) {
+      track.enabled = false;
+    }
+    pauseVideoForBackground();
     _updateDiagnostics(
       _diagnostics.copyWith(
         phase: WebRtcConnectionPhase.interrupted,
         audioInterrupted: true,
-        lastError: 'Audio interrupted by system (call, Siri, or alarm).',
+        lastError: 'Audio interrupted by system or external call.',
       ),
     );
   }
@@ -624,6 +837,59 @@ class WebRtcAudioService {
     await _applySpeakerphoneRoute();
   }
 
+  bool get isLocalCameraEnabled => _localCameraEnabled;
+  bool get isUsingFrontCamera => _usingFrontCamera;
+
+  Future<void> _ensureVideoRenderers() async {
+    if (_renderersInitialized) return;
+    await localRenderer.initialize();
+    await remoteRenderer.initialize();
+    _renderersInitialized = true;
+  }
+
+  Future<void> setCameraEnabled(bool enabled) async {
+    _localCameraEnabled = enabled;
+    final videoTracks = _localStream?.getVideoTracks() ?? const [];
+    for (final track in videoTracks) {
+      track.enabled = enabled && !_pausedVideoForBackground;
+    }
+  }
+
+  Future<void> switchCamera() async {
+    final videoTracks = _localStream?.getVideoTracks() ?? const [];
+    if (videoTracks.isEmpty) return;
+    await Helper.switchCamera(videoTracks.first);
+    _usingFrontCamera = !_usingFrontCamera;
+  }
+
+  void pauseVideoForBackground() {
+    if (!_videoCallActive) return;
+    _pausedVideoForBackground = true;
+    for (final track in _localStream?.getVideoTracks() ?? const []) {
+      track.enabled = false;
+    }
+  }
+
+  void resumeVideoFromBackground() {
+    if (!_videoCallActive) return;
+    _pausedVideoForBackground = false;
+    for (final track in _localStream?.getVideoTracks() ?? const []) {
+      track.enabled = _localCameraEnabled;
+    }
+  }
+
+  Future<void> setAudioOutputRoute(AudioOutputRoute route) async {
+    _speakerphoneOn = route == AudioOutputRoute.loudspeaker;
+    await _applySpeakerphoneRoute();
+  }
+
+  bool get hasActiveLocalAudioTrack =>
+      _localStream != null &&
+      _localStream!.getAudioTracks().any((t) => t.enabled);
+
+  bool get hasActiveOutgoingSender =>
+      _localSenders.isNotEmpty && hasActiveLocalAudioTrack;
+
   Future<void> _applySpeakerphoneRoute() async {
     try {
       await Helper.setSpeakerphoneOn(_speakerphoneOn);
@@ -675,6 +941,7 @@ class WebRtcAudioService {
     await _iceSub?.cancel();
     _iceSub = null;
 
+    _localSenders.clear();
     if (_localStream != null) {
       for (final track in _localStream!.getTracks()) {
         await track.stop();

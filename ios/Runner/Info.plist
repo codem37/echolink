@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>EchoLink uses your microphone only when you explicitly tap Start Sharing to stream live audio to your paired partner.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>EchoLink uses your camera only when you explicitly start or accept a video call with your paired partner.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>EchoLink uses your location only when you tap Share GPS to send live coordinates to your paired partner.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
@@ -38,6 +40,7 @@
 	<array>
 		<string>audio</string>
 		<string>location</string>
+		<string>voip</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

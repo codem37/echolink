@@ -1,10 +1,12 @@
 import AVFoundation
+import CallKit
 import CoreLocation
 import Flutter
+import PushKit
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CLLocationManagerDelegate, CXProviderDelegate, CXCallObserverDelegate, PKPushRegistryDelegate {
   private var audioChannel: FlutterMethodChannel?
   private var locationChannel: FlutterMethodChannel?
   private var locationManager: CLLocationManager?
@@ -13,11 +15,20 @@ import UIKit
   /// Tracks the active EchoLink role (`true` = Person A transmitter, `false` = Person B listener, `nil` = idle).
   private var activeRoleIsTransmitter: Bool?
 
+  private var callProvider: CXProvider?
+  private let callController = CXCallController()
+  private let callObserver = CXCallObserver()
+  private var activeCallUUID: UUID?
+  private var pendingCallKitAnswer = false
+  private var voipRegistry: PKPushRegistry?
+  private var voipPushTokenHex: String?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     observeAudioSessionEvents()
+    setupCallKitAndPushKit()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -39,7 +50,32 @@ import UIKit
           result(self?.configureAudioSession(isTransmitter: isTransmitter) ?? false)
         case "stopAudioSession":
           self?.deactivateAudioSession()
+          self?.endActiveCallKitCall()
           result(nil)
+        case "reportOutgoingCall":
+          let args = call.arguments as? [String: Any]
+          let partnerName = args?["partnerName"] as? String ?? "EchoLink Partner"
+          self?.startOutgoingCallKitCall(partnerName: partnerName)
+          result(true)
+        case "reportCallConnected":
+          if let uuid = self?.activeCallUUID {
+            self?.callProvider?.reportOutgoingCall(with: uuid, connectedAt: Date())
+          }
+          result(true)
+        case "setAudioRoute":
+          let args = call.arguments as? [String: Any]
+          let route = args?["route"] as? String ?? "earpiece"
+          let session = AVAudioSession.sharedInstance()
+          if route == "loudspeaker" {
+            try? session.overrideOutputAudioPort(.speaker)
+          } else {
+            try? session.overrideOutputAudioPort(.none)
+          }
+          result(nil)
+        case "getVoipToken":
+          result(self?.voipPushTokenHex)
+        case "isExternalCallActive":
+          result(self?.hasActiveExternalCall() ?? false)
         default:
           result(FlutterMethodNotImplemented)
         }
@@ -53,6 +89,10 @@ import UIKit
   }
 
   private func configureAudioSession(isTransmitter: Bool) -> Bool {
+    if hasActiveExternalCall() {
+      // Never fight for AVAudioSession activation against an ongoing Phone/WhatsApp/FaceTime call.
+      return false
+    }
     activeRoleIsTransmitter = isTransmitter
     let session = AVAudioSession.sharedInstance()
     do {
@@ -60,12 +100,12 @@ import UIKit
         try session.setCategory(
           .playAndRecord,
           mode: .voiceChat,
-          options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+          options: [.allowBluetooth, .allowBluetoothA2DP]
         )
       } else {
         try session.setCategory(
           .playback,
-          mode: .voiceChat,
+          mode: .default,
           options: [.allowBluetoothA2DP]
         )
       }
@@ -81,6 +121,193 @@ import UIKit
     activeRoleIsTransmitter = nil
     let session = AVAudioSession.sharedInstance()
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  // MARK: - CallKit & PushKit (VoIP)
+
+  private func setupCallKitAndPushKit() {
+    let config: CXProviderConfiguration
+    if #available(iOS 14.0, *) {
+      config = CXProviderConfiguration()
+    } else {
+      config = CXProviderConfiguration(localizedName: "EchoLink")
+    }
+    config.supportsVideo = false
+    config.maximumCallsPerCallGroup = 1
+    config.maximumCallGroups = 1
+    config.supportedHandleTypes = [.generic]
+
+    let provider = CXProvider(configuration: config)
+    provider.setDelegate(self, queue: nil)
+    callProvider = provider
+    callObserver.setDelegate(self, queue: DispatchQueue.main)
+
+    // Register for PushKit VoIP pushes when entitlements are provisioned.
+    // On free Apple ID / Sideloadly builds without PushKit entitlement, this
+    // safely yields no token without crashing.
+    let registry = PKPushRegistry(queue: DispatchQueue.main)
+    registry.delegate = self
+    registry.desiredPushTypes = [.voIP]
+    voipRegistry = registry
+  }
+
+  private func hasActiveExternalCall() -> Bool {
+    return callObserver.calls.contains { call in
+      !call.hasEnded && call.uuid != activeCallUUID
+    }
+  }
+
+  func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+    if call.uuid == activeCallUUID { return }
+    if !call.hasEnded {
+      audioChannel?.invokeMethod(
+        "onAudioInterrupted",
+        arguments: [
+          "type": "began",
+          "reason": "external_call",
+          "shouldResume": false,
+          "reactivated": false,
+        ]
+      )
+    } else if !hasActiveExternalCall() {
+      audioChannel?.invokeMethod(
+        "onAudioInterrupted",
+        arguments: [
+          "type": "ended",
+          "reason": "external_call_ended",
+          "shouldResume": true,
+          "reactivated": false,
+        ]
+      )
+    }
+  }
+
+  private func startOutgoingCallKitCall(partnerName: String) {
+    let uuid = UUID()
+    activeCallUUID = uuid
+    let handle = CXHandle(type: .generic, value: partnerName)
+    let action = CXStartCallAction(call: uuid, handle: handle)
+    let transaction = CXTransaction(action: action)
+    callController.request(transaction) { [weak self] error in
+      if error != nil {
+        self?.activeCallUUID = nil
+      }
+    }
+  }
+
+  private func endActiveCallKitCall() {
+    guard let uuid = activeCallUUID else { return }
+    activeCallUUID = nil
+    let action = CXEndCallAction(call: uuid)
+    callController.request(CXTransaction(action: action), completion: { _ in })
+  }
+
+  func pushRegistry(
+    _ registry: PKPushRegistry,
+    didUpdate pushCredentials: PKPushCredentials,
+    for type: PKPushType
+  ) {
+    guard type == .voIP else { return }
+    let hex = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
+    voipPushTokenHex = hex
+    audioChannel?.invokeMethod("onVoipTokenUpdated", arguments: ["token": hex])
+  }
+
+  func pushRegistry(
+    _ registry: PKPushRegistry,
+    didInvalidatePushTokenFor type: PKPushType
+  ) {
+    if type == .voIP {
+      voipPushTokenHex = nil
+      audioChannel?.invokeMethod("onVoipTokenUpdated", arguments: ["token": NSNull()])
+    }
+  }
+
+  func pushRegistry(
+    _ registry: PKPushRegistry,
+    didReceiveIncomingPushWith payload: PKPushPayload,
+    for type: PKPushType,
+    completion: @escaping () -> Void
+  ) {
+    guard type == .voIP, let provider = callProvider else {
+      completion()
+      return
+    }
+    let uuid = UUID()
+    activeCallUUID = uuid
+    let callerName = (payload.dictionaryPayload["partnerName"] as? String) ?? "EchoLink Partner"
+    let update = CXCallUpdate()
+    update.remoteHandle = CXHandle(type: .generic, value: callerName)
+    update.localizedCallerName = callerName
+    update.hasVideo = false
+
+    // iOS 13+ requires reporting the CallKit call immediately; microphone capture
+    // only starts after the user answers in CXAnswerCallAction.
+    provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+      if error != nil {
+        self?.activeCallUUID = nil
+      }
+      completion()
+    }
+  }
+
+  func providerDidReset(_ provider: CXProvider) {
+    activeCallUUID = nil
+    pendingCallKitAnswer = false
+    deactivateAudioSession()
+    audioChannel?.invokeMethod("onStopSharingRequested", arguments: nil)
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+    _ = configureAudioSession(isTransmitter: activeRoleIsTransmitter ?? true)
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+    // Configure AVAudioSession category/mode here; start capture only after
+    // CallKit activates the audio session in provider(_:didActivate:).
+    _ = configureAudioSession(isTransmitter: true)
+    pendingCallKitAnswer = true
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+    activeCallUUID = nil
+    pendingCallKitAnswer = false
+    deactivateAudioSession()
+    audioChannel?.invokeMethod("onStopSharingRequested", arguments: nil)
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+    audioChannel?.invokeMethod(
+      "onCallKitMuteChanged",
+      arguments: ["muted": action.isMuted]
+    )
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+    if pendingCallKitAnswer {
+      pendingCallKitAnswer = false
+      audioChannel?.invokeMethod(
+        "onCallKitAnswerRequested",
+        arguments: ["audioConfigured": true]
+      )
+    }
+    audioChannel?.invokeMethod(
+      "onAudioInterrupted",
+      arguments: [
+        "type": "ended",
+        "reason": "callkit_activated",
+        "shouldResume": true,
+        "reactivated": true,
+      ]
+    )
+  }
+
+  func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    // Handled by end-call / interruption notifications.
   }
 
   private func observeAudioSessionEvents() {
@@ -206,7 +433,7 @@ import UIKit
   }
 
   @objc private func handleDidBecomeActive(_ notification: Notification) {
-    if let isTransmitter = activeRoleIsTransmitter {
+    if let isTransmitter = activeRoleIsTransmitter, !hasActiveExternalCall() {
       _ = configureAudioSession(isTransmitter: isTransmitter)
     }
     audioChannel?.invokeMethod("onAppLifecycleChanged", arguments: ["state": "foreground"])
@@ -273,6 +500,10 @@ import UIKit
         status = CLLocationManager.authorizationStatus()
       }
       if status == .authorizedAlways || status == .denied || status == .restricted {
+        result(currentLocationPermissionMap(manager))
+        return
+      }
+      if pendingLocationPermissionResult != nil {
         result(currentLocationPermissionMap(manager))
         return
       }

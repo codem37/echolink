@@ -10,11 +10,14 @@ import '../features/location/location_repository.dart';
 import '../features/location/location_service.dart';
 import '../features/location/location_sync_service.dart';
 import '../models/app_user.dart';
+import '../models/microphone_consent.dart';
 import '../models/pairing_models.dart';
 import '../models/session_models.dart';
 import '../models/turn_quota_status.dart';
+import '../services/audio/microphone_consent_service.dart';
 import '../services/audio/platform_audio_service.dart';
 import '../services/authentication/auth_service.dart';
+import '../services/calls/call_signaling_service.dart';
 import '../services/pairing/pairing_service.dart';
 import '../services/webrtc/turn_credential_service.dart';
 import '../services/webrtc/webrtc_audio_service.dart';
@@ -28,11 +31,21 @@ class AppController extends ChangeNotifier {
     required PlatformAudioService platformAudioService,
     required bool firebaseConfigured,
     LocationSyncService? locationSyncService,
+    MicrophoneConsentService? microphoneConsentService,
+    CallSignalingService? callSignalingService,
   })  : _authService = authService,
         _pairingService = pairingService,
         _webRtcService = webRtcService,
         _platformAudioService = platformAudioService,
         _firebaseConfigured = firebaseConfigured,
+        _microphoneConsentService = microphoneConsentService ??
+            (firebaseConfigured
+                ? FirestoreMicrophoneConsentService()
+                : LocalMicrophoneConsentService()),
+        _callSignalingService = callSignalingService ??
+            (firebaseConfigured
+                ? FirestoreCallSignalingService()
+                : LocalCallSignalingService()),
         _locationSyncService = locationSyncService ??
             LocationSyncService(
               localDb: LocalLocationDatabase(),
@@ -48,17 +61,31 @@ class AppController extends ChangeNotifier {
   final PlatformAudioService _platformAudioService;
   final bool _firebaseConfigured;
   final LocationSyncService _locationSyncService;
+  final MicrophoneConsentService _microphoneConsentService;
+  final CallSignalingService _callSignalingService;
 
   StreamSubscription<AppUser?>? _authSub;
   StreamSubscription<PairConnection?>? _pairSub;
   StreamSubscription<LiveAudioSession?>? _sessionSub;
   StreamSubscription<ConnectionDiagnostics>? _diagSub;
+  StreamSubscription<UserMicrophoneConsent?>? _myConsentSub;
+  StreamSubscription<UserMicrophoneConsent?>? _partnerConsentSub;
+  StreamSubscription<List<MicrophoneSessionRequest>>? _micRequestsSub;
+  StreamSubscription<CallSessionRecord?>? _callSub;
   Timer? _quotaTimer;
+  Timer? _callDurationTimer;
 
   AppUser? _user;
   PairConnection? _activePair;
   PairInvite? _pendingInvite;
   LiveAudioSession? _activeSession;
+  UserMicrophoneConsent? _myConsent;
+  UserMicrophoneConsent? _partnerConsent;
+  List<MicrophoneSessionRequest> _pendingMicRequests = const [];
+  LocationRecord? _remoteCurrentLocation;
+  List<LocationRecord> _remoteLocationHistory = const [];
+  bool _isLoadingMapLocations = false;
+  String? _mapLocationError;
   TurnQuotaStatus? _turnQuotaStatus;
   ConnectionDiagnostics _diagnostics = const ConnectionDiagnostics.initial();
   EchoPermissionStatus _permissions = const EchoPermissionStatus(
@@ -70,9 +97,18 @@ class AppController extends ChangeNotifier {
   bool _isBusy = false;
   bool _isSharing = false;
   bool _isListening = false;
+  bool _isTwoWayMicActive = false;
+  bool _isMyMicMuted = false;
   bool _isLocalMuted = false;
   bool _forceRelayMode = WebRtcConfig.defaultForceRelay;
   bool _speakerphoneOn = true;
+  AudioOutputRoute _audioOutputRoute = AudioOutputRoute.loudspeaker;
+  CallSessionRecord? _activeCall;
+  EchoCallState _callState = EchoCallState.idle;
+  Duration _callDuration = Duration.zero;
+  bool _isCallMinimized = false;
+  bool _isCameraEnabled = false;
+  bool _isFrontCamera = true;
   String? _errorMessage;
   String? _infoMessage;
 
@@ -88,9 +124,29 @@ class AppController extends ChangeNotifier {
   bool get isBusy => _isBusy;
   bool get isSharing => _isSharing;
   bool get isListening => _isListening;
+  bool get isTwoWayMicActive => _isTwoWayMicActive;
+  bool get isMyMicMuted => _isMyMicMuted;
+  bool get isMicCapturing =>
+      (_isSharing || _isTwoWayMicActive) &&
+      !_isMyMicMuted &&
+      !_diagnostics.audioInterrupted &&
+      _webRtcService.hasActiveLocalAudioTrack;
   bool get isLocalMuted => _isLocalMuted;
+  UserMicrophoneConsent? get myMicrophoneConsent => _myConsent;
+  UserMicrophoneConsent? get partnerMicrophoneConsent => _partnerConsent;
+  List<MicrophoneSessionRequest> get pendingMicrophoneRequests =>
+      _pendingMicRequests;
   bool get forceRelayMode => _forceRelayMode;
   bool get speakerphoneOn => _speakerphoneOn;
+  AudioOutputRoute get audioOutputRoute => _audioOutputRoute;
+  CallSessionRecord? get activeCall => _activeCall;
+  EchoCallState get callState => _callState;
+  EchoCallType? get activeCallType => _activeCall?.callType;
+  Duration get callDuration => _callDuration;
+  bool get isCallMinimized => _isCallMinimized;
+  bool get isCameraEnabled => _isCameraEnabled;
+  bool get isFrontCamera => _isFrontCamera;
+  WebRtcAudioService get webRtcService => _webRtcService;
   bool get isTurnEndpointConfigured => _webRtcService.isTurnEndpointConfigured;
   TurnFetchDiagnostics get turnFetchDiagnostics =>
       _webRtcService.lastTurnDiagnostics;
@@ -98,6 +154,10 @@ class AppController extends ChangeNotifier {
   int get pendingLocationCount => _locationSyncService.pendingCount;
   LocationRecord? get lastLocationRecord => _locationSyncService.lastRecord;
   DateTime? get lastLocationUploadedAt => _locationSyncService.lastUploadedAt;
+  LocationRecord? get remoteCurrentLocation => _remoteCurrentLocation;
+  List<LocationRecord> get remoteLocationHistory => _remoteLocationHistory;
+  bool get isLoadingMapLocations => _isLoadingMapLocations;
+  String? get mapLocationError => _mapLocationError;
   D1QuotaStatus? get d1QuotaStatus => _locationSyncService.d1Quota;
   String? get locationError => _locationSyncService.lastError;
   LocationPermissionResult? _locationPermissionStatus;
@@ -119,8 +179,31 @@ class AppController extends ChangeNotifier {
     _user = _authService.currentUser;
     _platformAudioService.initializeHandlers();
     _platformAudioService.onNotificationStopRequested = () {
-      if (_isSharing) {
+      if (_callState.isActive) {
+        endActiveCall();
+      } else if (_isSharing) {
         stopSharing();
+      } else if (_isListening) {
+        stopListening();
+      }
+    };
+    _platformAudioService.onNotificationMuteToggled = () {
+      if (_callState.isActive || _isSharing || _isTwoWayMicActive) {
+        toggleMyMicMute();
+      }
+    };
+    _platformAudioService.onCallKitAnswerRequested = () {
+      if (_activeCall != null && _callState == EchoCallState.incoming) {
+        unawaited(acceptIncomingCall());
+      } else if (_myConsent?.microphoneConsentEnabled == true && !_isSharing) {
+        startSharing();
+      }
+    };
+    _platformAudioService.onCallKitMuteChanged = (muted) {
+      if (_isSharing || _isTwoWayMicActive) {
+        _isMyMicMuted = muted;
+        _webRtcService.setManualMicMuted(muted);
+        notifyListeners();
       }
     };
     _platformAudioService.onAudioRouteChanged = (btActive) {
@@ -128,10 +211,25 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     };
     _platformAudioService.onAudioInterrupted = (event) async {
-      if (!(_isSharing || _isListening)) return;
+      if (!(_isSharing || _isListening || _callState.isActive)) return;
       if (event.isBegan) {
         _webRtcService.handleInterruptionBegan(isTransmitter: _isSharing);
-        _infoMessage = 'Audio interrupted (${event.reason}).';
+        if (_callState == EchoCallState.connected) {
+          _callState = EchoCallState.held;
+        }
+        _infoMessage =
+            'EchoLink paused while another phone or VoIP call is active.';
+        unawaited(_syncMyConsentState(streamActive: false));
+        notifyListeners();
+        return;
+      }
+
+      // While a call is Held after an external call, require explicit user
+      // Resume Call action instead of automatically restarting the microphone.
+      if (_callState == EchoCallState.held) {
+        _infoMessage = event.shouldResume
+            ? 'External call ended. Tap Resume Call when ready.'
+            : 'EchoLink call remains on hold.';
         notifyListeners();
         return;
       }
@@ -139,22 +237,32 @@ class AppController extends ChangeNotifier {
       var reactivated = event.reactivated;
       if (event.shouldResume && !reactivated) {
         reactivated = await _platformAudioService.reactivateAudioSession(
-          isTransmitter: _isSharing,
+          isTransmitter: _isSharing || _isTwoWayMicActive,
         );
       }
       await _webRtcService.handleInterruptionEnded(
         shouldResume: event.shouldResume,
         sessionReactivated: reactivated,
-        isTransmitter: _isSharing,
+        isTransmitter: _isSharing || _isTwoWayMicActive,
       );
       if (event.shouldResume && reactivated) {
+        if (_callState == EchoCallState.held) {
+          _callState = EchoCallState.connected;
+        }
         _infoMessage = 'Audio session resumed.';
       }
+      unawaited(_syncMyConsentState(streamActive: isMicCapturing));
       notifyListeners();
     };
     _platformAudioService.onAppLifecycleChanged = (state) async {
+      if (state == 'background') {
+        _webRtcService.pauseVideoForBackground();
+      } else if (state == 'foreground' && _callState != EchoCallState.held) {
+        _webRtcService.resumeVideoFromBackground();
+      }
       if (state == 'foreground' &&
           (_isSharing || _isListening) &&
+          _callState != EchoCallState.held &&
           _diagnostics.audioInterrupted) {
         final reactivated = await _platformAudioService.reactivateAudioSession(
           isTransmitter: _isSharing,
@@ -173,6 +281,28 @@ class AppController extends ChangeNotifier {
         bluetoothRouteActive: _diagnostics.bluetoothRouteActive,
         backgroundServiceActive: _diagnostics.backgroundServiceActive,
       );
+      if (_callState.isActive) {
+        if (diag.phase == WebRtcConnectionPhase.connected &&
+            _callState != EchoCallState.connected) {
+          _callState = EchoCallState.connected;
+          _startCallDurationTimer();
+          _platformAudioService.reportCallConnected();
+          final pair = _activePair;
+          if (pair != null &&
+              _activeCall?.callState != EchoCallState.connected) {
+            unawaited(_callSignalingService.updateCallState(
+              pairId: pair.pairId,
+              callState: EchoCallState.connected,
+              markConnected: true,
+            ));
+          }
+        } else if (diag.phase == WebRtcConnectionPhase.reconnecting &&
+            _callState == EchoCallState.connected) {
+          _callState = EchoCallState.reconnecting;
+        } else if (diag.phase == WebRtcConnectionPhase.failed) {
+          _callState = EchoCallState.failed;
+        }
+      }
       notifyListeners();
     });
 
@@ -180,9 +310,19 @@ class AppController extends ChangeNotifier {
       _user = nextUser;
       _pairSub?.cancel();
       _sessionSub?.cancel();
+      _myConsentSub?.cancel();
+      _partnerConsentSub?.cancel();
+      _micRequestsSub?.cancel();
+      _callSub?.cancel();
       _activePair = null;
       _activeSession = null;
+      _activeCall = null;
+      _callState = EchoCallState.idle;
+      _stopCallDurationTimer();
       _pendingInvite = null;
+      _myConsent = null;
+      _partnerConsent = null;
+      _pendingMicRequests = const [];
 
       if (nextUser != null) {
         refreshTurnStatus();
@@ -194,8 +334,86 @@ class AppController extends ChangeNotifier {
         _pairSub = _pairingService.watchActivePair(nextUser.uid).listen((pair) {
           _activePair = pair;
           _sessionSub?.cancel();
+          _myConsentSub?.cancel();
+          _partnerConsentSub?.cancel();
+          _micRequestsSub?.cancel();
+          _callSub?.cancel();
           _activeSession = null;
+          _activeCall = null;
+          _callState = EchoCallState.idle;
+          _stopCallDurationTimer();
+          _myConsent = null;
+          _partnerConsent = null;
+          _pendingMicRequests = const [];
           if (pair != null && pair.isActive) {
+            final partnerUid = pair.partnerUidForUid(nextUser.uid);
+            _callSub = _callSignalingService
+                .watchCurrentCall(pair.pairId)
+                .listen((call) async {
+              _activeCall = call;
+              if (call == null) {
+                notifyListeners();
+                return;
+              }
+              if (call.calleeUid == nextUser.uid &&
+                  call.callState == EchoCallState.ringing &&
+                  !_callState.isActive) {
+                final externalBusy =
+                    await _platformAudioService.isExternalCallActive();
+                if (externalBusy) {
+                  // Do not interrupt or disturb an active SIM/WhatsApp call.
+                  await _callSignalingService.updateCallState(
+                    pairId: pair.pairId,
+                    callState: EchoCallState.busy,
+                  );
+                  _infoMessage =
+                      'Missed EchoLink call while another call was active.';
+                } else {
+                  _callState = EchoCallState.incoming;
+                  _isCallMinimized = false;
+                  _isCameraEnabled = call.callType == EchoCallType.video;
+                }
+              } else if (call.callState == EchoCallState.busy ||
+                  call.callState == EchoCallState.rejected ||
+                  call.callState == EchoCallState.ended ||
+                  call.callState == EchoCallState.missed) {
+                if (_callState.isActive) {
+                  await _cleanupLocalCallMedia();
+                  _callState = call.callState;
+                  _infoMessage = call.callState.label;
+                }
+              }
+              notifyListeners();
+            });
+            _myConsentSub = _microphoneConsentService
+                .watchConsent(pairId: pair.pairId, uid: nextUser.uid)
+                .listen((c) {
+              _myConsent = c;
+              notifyListeners();
+            });
+            _partnerConsentSub = _microphoneConsentService
+                .watchConsent(pairId: pair.pairId, uid: partnerUid)
+                .listen((c) {
+              final wasEnabled = _partnerConsent?.microphoneConsentEnabled ?? false;
+              _partnerConsent = c;
+              if (wasEnabled && c != null && !c.microphoneConsentEnabled) {
+                _infoMessage =
+                    '${pair.partnerNameForUid(nextUser.uid)} revoked microphone consent.';
+                if (_isListening && c.uid == pair.transmitterUid) {
+                  unawaited(stopListening());
+                }
+              }
+              notifyListeners();
+            });
+            _micRequestsSub = _microphoneConsentService
+                .watchPendingRequests(
+                  pairId: pair.pairId,
+                  targetUid: nextUser.uid,
+                )
+                .listen((reqs) {
+              _pendingMicRequests = reqs;
+              notifyListeners();
+            });
             if (pair.transmitterUid == nextUser.uid) {
               unawaited(
                 _locationSyncService.syncNativeState(
@@ -211,10 +429,19 @@ class AppController extends ChangeNotifier {
               if (session == null || !session.isActive) {
                 if (_isListening) {
                   _isListening = false;
+                  _isTwoWayMicActive = false;
+                  _isMyMicMuted = false;
                   _platformAudioService.stopAudioSession();
+                  unawaited(_syncMyConsentState(
+                    serviceActive: false,
+                    streamActive: false,
+                  ));
                   if (session?.stopReason == 'turn_quota_exhausted') {
                     _errorMessage =
                         'Monthly relay allowance reached. EchoLink has automatically stopped TURN usage to protect your free allowance. Direct connections may still work. Relay service will reset next month.';
+                  } else if (session?.stopReason == 'consent_revoked') {
+                    _infoMessage =
+                        'Partner revoked microphone consent. Voice session stopped.';
                   }
                 }
               }
@@ -244,6 +471,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> refreshPermissions() async {
     _permissions = await _platformAudioService.checkPermissions();
+    if (!_permissions.microphoneGranted) {
+      if (_isSharing) {
+        await stopSharing(stopReason: 'os_permission_revoked');
+      } else if (_isTwoWayMicActive) {
+        await disableTwoWayMic();
+      } else {
+        await _syncMyConsentState(
+          serviceActive: false,
+          streamActive: false,
+        );
+      }
+    }
     notifyListeners();
   }
 
@@ -448,7 +687,50 @@ class AppController extends ChangeNotifier {
         getIdToken: _authService.getIdToken,
       );
       _infoMessage = 'Location history and current location deleted.';
+      _remoteCurrentLocation = null;
+      _remoteLocationHistory = const [];
     });
+  }
+
+  /// Refreshes device location permission state without prompting.
+  Future<void> refreshLocationPermissions() async {
+    _locationPermissionStatus = await LocationPermissions.check();
+    notifyListeners();
+  }
+
+  /// Requests progressive location permission and updates state.
+  Future<void> requestLocationPermission() async {
+    _locationPermissionStatus =
+        await LocationPermissions.requestProgressivePermissions();
+    notifyListeners();
+  }
+
+  /// Fetches real D1 current + history locations for the shared Map View.
+  Future<void> refreshMapLocations({int limit = 100}) async {
+    final pair = _activePair;
+    if (pair == null || !pair.isActive) return;
+    await refreshLocationPermissions();
+    if (!_firebaseConfigured) {
+      _mapLocationError = null;
+      notifyListeners();
+      return;
+    }
+    _isLoadingMapLocations = true;
+    _mapLocationError = null;
+    notifyListeners();
+    try {
+      final result = await _locationSyncService.fetchCloudLocationHistory(
+        pairId: pair.pairId,
+        getIdToken: _authService.getIdToken,
+        limit: limit,
+      );
+      _remoteCurrentLocation = result.current;
+      _remoteLocationHistory = result.history;
+      _mapLocationError = result.error;
+    } finally {
+      _isLoadingMapLocations = false;
+      notifyListeners();
+    }
   }
 
   /// Person A: Explicitly starts microphone capture and WebRTC streaming.
@@ -479,11 +761,22 @@ class AppController extends ChangeNotifier {
       }
       await _platformAudioService.requestNotificationPermission();
 
-      final bgOk =
-          await _platformAudioService.startTransmitterBackgroundSession(
+      final bgOk = await _platformAudioService.startVoiceForegroundSession(
         partnerName: pair.partnerNameForUid(u.uid),
+        includeMicrophone: true,
+        includeMediaPlayback: true,
       );
-      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
+      final nativeServiceActive =
+          await _platformAudioService.getNativeVoiceServiceActive() ?? bgOk;
+      _diagnostics =
+          _diagnostics.copyWith(backgroundServiceActive: nativeServiceActive);
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          !bgOk) {
+        throw StateError(
+          'Could not start Android microphone foreground service. Reopen EchoLink and ensure microphone permission is granted.',
+        );
+      }
 
       await _webRtcService.startTransmitterSession(
         pair: pair,
@@ -491,7 +784,16 @@ class AppController extends ChangeNotifier {
         forceRelay: _forceRelayMode,
       );
       _isSharing = true;
-      _infoMessage = 'Microphone active. Waiting for Person B to connect.';
+      _isMyMicMuted = false;
+      final capturing = _webRtcService.hasActiveLocalAudioTrack;
+      _infoMessage = capturing
+          ? 'Microphone active. Waiting for Person B to connect.'
+          : 'Voice service active. Waiting for microphone capture.';
+      unawaited(_syncMyConsentState(
+        serviceActive: nativeServiceActive,
+        streamActive: capturing,
+        touchLastActive: capturing,
+      ));
     });
   }
 
@@ -523,17 +825,212 @@ class AppController extends ChangeNotifier {
   Future<void> stopSharing({String? stopReason}) async {
     final sessionId = _activeSession?.sessionId;
     _isSharing = false;
+    _isMyMicMuted = false;
     await _webRtcService.stopTransmitterSession(
       sessionId,
       stopReason: stopReason,
     );
     await _platformAudioService.stopAudioSession();
     _diagnostics = _diagnostics.copyWith(backgroundServiceActive: false);
+    await _syncMyConsentState(
+      serviceActive: false,
+      streamActive: false,
+    );
     notifyListeners();
   }
 
+  /// Bilateral standing consent: only the microphone owner can enable/revoke.
+  /// Revoking immediately stops outgoing microphone capture and service.
+  Future<bool> setStandingMicrophoneConsent(bool enabled) async {
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      if (u == null || pair == null || !pair.isActive) {
+        throw StateError('You must be signed in and paired to set consent.');
+      }
+
+      var micGranted = _permissions.microphoneGranted;
+      if (enabled && !micGranted) {
+        micGranted = await _platformAudioService.requestMicrophonePermission();
+        await refreshPermissions();
+        if (!micGranted) {
+          throw StateError(
+            'OS microphone permission is required to enable standing consent.',
+          );
+        }
+      }
+
+      if (!enabled) {
+        if (_isSharing) {
+          await stopSharing(stopReason: 'consent_revoked');
+        }
+        if (_isTwoWayMicActive) {
+          await disableTwoWayMic();
+        }
+      }
+
+      final base = _myConsent ??
+          UserMicrophoneConsent.initial(uid: u.uid, pairId: pair.pairId);
+      final updated = base.copyWith(
+        microphoneConsentEnabled: enabled,
+        microphoneSystemPermissionGranted: micGranted,
+        microphoneServiceActive: enabled ? (_isSharing || _isTwoWayMicActive) : false,
+        microphoneStreamActive: enabled ? (_isSharing || _isTwoWayMicActive) : false,
+        microphoneConsentUpdatedAt: DateTime.now(),
+      );
+      await _microphoneConsentService.upsertConsent(updated);
+      _myConsent = updated;
+      _infoMessage = enabled
+          ? 'Standing microphone consent enabled. You can revoke it anytime.'
+          : 'Standing microphone consent revoked and outgoing mic stopped.';
+    });
+  }
+
+  /// Partner requests a live voice session when owner's standing consent is enabled.
+  Future<bool> requestPartnerVoiceSession() async {
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      if (u == null || pair == null || !pair.isActive) {
+        throw StateError('You must be signed in and paired.');
+      }
+      final partnerUid = pair.partnerUidForUid(u.uid);
+      if (_partnerConsent?.microphoneConsentEnabled != true) {
+        throw StateError(
+          '${pair.partnerNameForUid(u.uid)} has not enabled standing microphone consent.',
+        );
+      }
+      await _microphoneConsentService.requestSession(
+        pairId: pair.pairId,
+        requesterUid: u.uid,
+        targetUid: partnerUid,
+      );
+      _infoMessage =
+          'Session request sent to ${pair.partnerNameForUid(u.uid)}.';
+    });
+  }
+
+  Future<void> respondToMicRequest(
+    MicrophoneSessionRequest request, {
+    required bool accept,
+  }) async {
+    await _microphoneConsentService.updateRequestStatus(
+      pairId: request.pairId,
+      requestId: request.requestId,
+      status: accept ? 'accepted' : 'rejected',
+    );
+    if (!accept) return;
+    final u = _user;
+    final pair = _activePair;
+    if (u == null || pair == null) return;
+    if (pair.transmitterUid == u.uid) {
+      await startSharing();
+    } else if (_activeSession != null && _activeSession!.isActive) {
+      await startListening(enableTwoWayMic: true);
+    }
+  }
+
+  /// Person B: Enables their own microphone in an active two-way session.
+  Future<bool> enableTwoWayMic() async {
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      if (u == null || pair == null || !_isListening) {
+        throw StateError('Join the live session before enabling your mic.');
+      }
+      final micOk = await _platformAudioService.requestMicrophonePermission();
+      await refreshPermissions();
+      if (!micOk) {
+        throw StateError('Microphone permission is required for two-way audio.');
+      }
+      final bgOk = await _platformAudioService.startVoiceForegroundSession(
+        partnerName: pair.partnerNameForUid(u.uid),
+        includeMicrophone: true,
+        includeMediaPlayback: true,
+      );
+      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          !bgOk) {
+        throw StateError(
+          'Could not promote Android microphone foreground service. Reopen EchoLink and ensure microphone permission is granted.',
+        );
+      }
+      await _webRtcService.enableListenerMicrophone(pair.pairId);
+      _isTwoWayMicActive = true;
+      _isMyMicMuted = false;
+      final capturing = _webRtcService.hasActiveLocalAudioTrack;
+      await _syncMyConsentState(
+        serviceActive: bgOk,
+        streamActive: capturing,
+        touchLastActive: capturing,
+      );
+    });
+  }
+
+  /// Person B: Stops only Person B's outgoing mic without interrupting Person A.
+  Future<void> disableTwoWayMic() async {
+    _isTwoWayMicActive = false;
+    _isMyMicMuted = false;
+    await _webRtcService.disableListenerMicrophone();
+    var serviceStillActive = false;
+    if (_isListening) {
+      final pair = _activePair;
+      final u = _user;
+      serviceStillActive = await _platformAudioService.startVoiceForegroundSession(
+        partnerName: (pair != null && u != null)
+            ? pair.partnerNameForUid(u.uid)
+            : 'your partner',
+        includeMicrophone: false,
+        includeMediaPlayback: true,
+      );
+    }
+    _diagnostics =
+        _diagnostics.copyWith(backgroundServiceActive: serviceStillActive);
+    await _syncMyConsentState(
+      serviceActive: serviceStillActive,
+      streamActive: false,
+    );
+    notifyListeners();
+  }
+
+  void toggleMyMicMute() {
+    _isMyMicMuted = !_isMyMicMuted;
+    _webRtcService.setManualMicMuted(_isMyMicMuted);
+    unawaited(_platformAudioService.setMicMuted(_isMyMicMuted));
+    unawaited(_syncMyConsentState(
+      streamActive: isMicCapturing,
+      touchLastActive: isMicCapturing,
+    ));
+    notifyListeners();
+  }
+
+  Future<void> _syncMyConsentState({
+    bool? serviceActive,
+    bool? streamActive,
+    bool touchLastActive = false,
+  }) async {
+    final u = _user;
+    final pair = _activePair;
+    if (u == null || pair == null || !pair.isActive) return;
+    final base = _myConsent ??
+        UserMicrophoneConsent.initial(uid: u.uid, pairId: pair.pairId);
+    final updated = base.copyWith(
+      microphoneSystemPermissionGranted: _permissions.microphoneGranted,
+      microphoneServiceActive: serviceActive,
+      microphoneStreamActive: streamActive,
+      microphoneLastActiveAt:
+          touchLastActive ? DateTime.now() : base.microphoneLastActiveAt,
+      microphoneConsentUpdatedAt: DateTime.now(),
+    );
+    _myConsent = updated;
+    try {
+      await _microphoneConsentService.upsertConsent(updated);
+    } catch (_) {}
+  }
+
   /// Person B: Connects to Person A's active stream. Never activates Person A's mic.
-  Future<bool> startListening() async {
+  Future<bool> startListening({bool enableTwoWayMic = false}) async {
     if (!_firebaseConfigured) {
       _errorMessage =
           'Live WebRTC playback requires Firebase configuration. Follow SETUP_GUIDE.md to connect your Firebase project.';
@@ -550,14 +1047,48 @@ class AppController extends ChangeNotifier {
         );
       }
 
-      await _platformAudioService.startListenerAudioSession();
+      if (enableTwoWayMic) {
+        final micOk = await _platformAudioService.requestMicrophonePermission();
+        await refreshPermissions();
+        if (!micOk) {
+          throw StateError(
+            'Microphone permission is required for two-way audio.',
+          );
+        }
+      }
+      final partnerName =
+          _activePair?.partnerNameForUid(u.uid) ?? 'your partner';
+      final bgOk = await _platformAudioService.startVoiceForegroundSession(
+        partnerName: partnerName,
+        includeMicrophone: enableTwoWayMic,
+        includeMediaPlayback: true,
+      );
+      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
+      if (enableTwoWayMic &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          !bgOk) {
+        throw StateError(
+          'Could not start Android microphone foreground service. Reopen EchoLink and ensure microphone permission is granted.',
+        );
+      }
       await _webRtcService.joinAsListener(
         session: session,
         listenerUid: u.uid,
         forceRelay: _forceRelayMode,
+        sendLocalAudio: enableTwoWayMic,
       );
       _isListening = true;
+      _isTwoWayMicActive = enableTwoWayMic;
+      _isMyMicMuted = false;
       _isLocalMuted = false;
+      final capturing =
+          enableTwoWayMic && _webRtcService.hasActiveLocalAudioTrack;
+      unawaited(_syncMyConsentState(
+        serviceActive: bgOk,
+        streamActive: capturing,
+        touchLastActive: capturing,
+      ));
       _infoMessage = 'Connecting to live audio stream...';
     });
   }
@@ -566,9 +1097,12 @@ class AppController extends ChangeNotifier {
   Future<void> stopListening() async {
     final sessionId = _activeSession?.sessionId;
     _isListening = false;
+    _isTwoWayMicActive = false;
+    _isMyMicMuted = false;
     _isLocalMuted = false;
     await _webRtcService.disconnectListener(sessionId);
     await _platformAudioService.stopAudioSession();
+    await _syncMyConsentState(serviceActive: false, streamActive: false);
     notifyListeners();
   }
 
@@ -580,8 +1114,331 @@ class AppController extends ChangeNotifier {
 
   Future<void> toggleSpeakerphone() async {
     _speakerphoneOn = !_speakerphoneOn;
-    await _webRtcService.setSpeakerphoneOn(_speakerphoneOn);
+    _audioOutputRoute = _speakerphoneOn
+        ? AudioOutputRoute.loudspeaker
+        : AudioOutputRoute.earpiece;
+    await _webRtcService.setAudioOutputRoute(_audioOutputRoute);
+    await _platformAudioService.setNativeAudioRoute(_audioOutputRoute.name);
     notifyListeners();
+  }
+
+  Future<void> setAudioOutputRoute(AudioOutputRoute route) async {
+    _audioOutputRoute = route;
+    _speakerphoneOn = route == AudioOutputRoute.loudspeaker;
+    await _webRtcService.setAudioOutputRoute(route);
+    await _platformAudioService.setNativeAudioRoute(route.name);
+    notifyListeners();
+  }
+
+  Future<bool> startVoiceCall() => _startCall(EchoCallType.voice);
+
+  Future<bool> startVideoCall() => _startCall(EchoCallType.video);
+
+  Future<bool> _startCall(EchoCallType callType) async {
+    if (!_firebaseConfigured) {
+      _errorMessage =
+          'Voice and video calls require Firebase configuration.';
+      notifyListeners();
+      return false;
+    }
+    if (_callState.isActive) {
+      _errorMessage = 'A call is already in progress.';
+      notifyListeners();
+      return false;
+    }
+
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      if (u == null || pair == null || !pair.isActive) {
+        throw StateError('Sign in and pair before placing a call.');
+      }
+      if (await _platformAudioService.isExternalCallActive()) {
+        throw StateError(
+          'Cannot start an EchoLink call while another phone or VoIP call is active.',
+        );
+      }
+
+      final micOk = await _platformAudioService.requestMicrophonePermission();
+      await refreshPermissions();
+      if (!micOk) {
+        throw StateError('Microphone permission is required for calls.');
+      }
+      if (callType == EchoCallType.video) {
+        final camOk = await _platformAudioService.requestCameraPermission();
+        if (!camOk) {
+          throw StateError('Camera permission is required for video calls.');
+        }
+      }
+      await _platformAudioService.requestNotificationPermission();
+
+      final partnerUid = pair.partnerUidForUid(u.uid);
+      final partnerName = pair.partnerNameForUid(u.uid);
+      final isVideo = callType == EchoCallType.video;
+
+      final bgOk = await _platformAudioService.startVoiceForegroundSession(
+        partnerName: partnerName,
+        includeMicrophone: true,
+        includeMediaPlayback: true,
+        callType: callType.name,
+        isMuted: false,
+      );
+      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
+      if (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          !bgOk) {
+        throw StateError(
+          'Could not start Android call foreground service. Keep EchoLink open and grant microphone permission.',
+        );
+      }
+
+      _callState = EchoCallState.outgoing;
+      _isCallMinimized = false;
+      _isCameraEnabled = isVideo;
+      _isFrontCamera = true;
+      _isMyMicMuted = false;
+      _isLocalMuted = false;
+      _callDuration = Duration.zero;
+
+      final created = await _callSignalingService.startCall(
+        pairId: pair.pairId,
+        callerUid: u.uid,
+        calleeUid: partnerUid,
+        callType: callType,
+      );
+      _activeCall = created;
+      _callState = EchoCallState.ringing;
+      unawaited(_platformAudioService.reportOutgoingCall(partnerName: partnerName));
+
+      if (pair.transmitterUid == u.uid) {
+        await _webRtcService.startTransmitterSession(
+          pair: pair,
+          transmitterUid: u.uid,
+          forceRelay: _forceRelayMode,
+          includeVideo: isVideo,
+        );
+        _isSharing = true;
+      } else {
+        // Wait for Person A's offer once Person A accepts.
+        _waitForOfferAndJoinCall(pair: pair, uid: u.uid, includeVideo: isVideo);
+      }
+      notifyListeners();
+    });
+  }
+
+  void _waitForOfferAndJoinCall({
+    required PairConnection pair,
+    required String uid,
+    required bool includeVideo,
+  }) {
+    StreamSubscription<LiveAudioSession?>? sub;
+    sub = _webRtcService.watchPairSession(pair.pairId).listen((session) async {
+      if (!_callState.isActive) {
+        await sub?.cancel();
+        return;
+      }
+      if (session != null && session.isActive) {
+        await sub?.cancel();
+        await _webRtcService.joinAsListener(
+          session: session,
+          listenerUid: uid,
+          forceRelay: _forceRelayMode,
+          sendLocalAudio: true,
+          includeVideo: includeVideo,
+        );
+        _isListening = true;
+        _isTwoWayMicActive = true;
+        notifyListeners();
+      }
+    });
+  }
+
+  Future<bool> acceptIncomingCall() async {
+    return _runGuarded(() async {
+      final u = _user;
+      final pair = _activePair;
+      final call = _activeCall;
+      if (u == null || pair == null || call == null) {
+        throw StateError('No incoming call to accept.');
+      }
+
+      final micOk = await _platformAudioService.requestMicrophonePermission();
+      await refreshPermissions();
+      if (!micOk) {
+        throw StateError('Microphone permission is required to accept.');
+      }
+      if (call.callType == EchoCallType.video) {
+        final camOk = await _platformAudioService.requestCameraPermission();
+        if (!camOk) {
+          throw StateError('Camera permission is required for video calls.');
+        }
+      }
+      await _platformAudioService.requestNotificationPermission();
+
+      final isVideo = call.callType == EchoCallType.video;
+      final bgOk = await _platformAudioService.startVoiceForegroundSession(
+        partnerName: pair.partnerNameForUid(u.uid),
+        includeMicrophone: true,
+        includeMediaPlayback: true,
+        callType: call.callType.name,
+        isMuted: false,
+      );
+      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
+
+      _callState = EchoCallState.connecting;
+      _isCallMinimized = false;
+      _isCameraEnabled = isVideo;
+      _isFrontCamera = true;
+      _isMyMicMuted = false;
+      _isLocalMuted = false;
+      _callDuration = Duration.zero;
+
+      await _callSignalingService.updateCallState(
+        pairId: pair.pairId,
+        callState: EchoCallState.connecting,
+      );
+
+      if (pair.transmitterUid == u.uid) {
+        await _webRtcService.startTransmitterSession(
+          pair: pair,
+          transmitterUid: u.uid,
+          forceRelay: _forceRelayMode,
+          includeVideo: isVideo,
+        );
+        _isSharing = true;
+      } else {
+        final session = _activeSession;
+        if (session != null && session.isActive) {
+          await _webRtcService.joinAsListener(
+            session: session,
+            listenerUid: u.uid,
+            forceRelay: _forceRelayMode,
+            sendLocalAudio: true,
+            includeVideo: isVideo,
+          );
+          _isListening = true;
+          _isTwoWayMicActive = true;
+        } else {
+          _waitForOfferAndJoinCall(
+            pair: pair,
+            uid: u.uid,
+            includeVideo: isVideo,
+          );
+        }
+      }
+      notifyListeners();
+    });
+  }
+
+  Future<void> rejectIncomingCall() async {
+    final pair = _activePair;
+    if (pair != null) {
+      try {
+        await _callSignalingService.updateCallState(
+          pairId: pair.pairId,
+          callState: EchoCallState.rejected,
+        );
+      } catch (_) {}
+    }
+    await _cleanupLocalCallMedia();
+    _callState = EchoCallState.idle;
+    notifyListeners();
+  }
+
+  Future<void> endActiveCall() async {
+    final pair = _activePair;
+    if (pair != null) {
+      try {
+        await _callSignalingService.updateCallState(
+          pairId: pair.pairId,
+          callState: EchoCallState.ended,
+        );
+      } catch (_) {}
+    }
+    await _cleanupLocalCallMedia();
+    _callState = EchoCallState.idle;
+    _isCallMinimized = false;
+    notifyListeners();
+  }
+
+  Future<void> _cleanupLocalCallMedia() async {
+    _stopCallDurationTimer();
+    final sessionId = _activeSession?.sessionId ?? _activePair?.pairId;
+    if (_isSharing) {
+      _isSharing = false;
+      await _webRtcService.stopTransmitterSession(sessionId, stopReason: 'call_ended');
+    } else if (_isListening) {
+      _isListening = false;
+      _isTwoWayMicActive = false;
+      await _webRtcService.disconnectListener(sessionId);
+    } else {
+      await _webRtcService.disposeSession();
+    }
+    _isMyMicMuted = false;
+    _isLocalMuted = false;
+    _isCameraEnabled = false;
+    await _platformAudioService.stopAudioSession();
+    _diagnostics = _diagnostics.copyWith(backgroundServiceActive: false);
+  }
+
+  Future<void> toggleCamera() async {
+    _isCameraEnabled = !_isCameraEnabled;
+    await _webRtcService.setCameraEnabled(_isCameraEnabled);
+    notifyListeners();
+  }
+
+  Future<void> switchCamera() async {
+    await _webRtcService.switchCamera();
+    _isFrontCamera = _webRtcService.isUsingFrontCamera;
+    notifyListeners();
+  }
+
+  Future<bool> resumeHeldCall() async {
+    if (await _platformAudioService.isExternalCallActive()) {
+      _errorMessage =
+          'Another phone or VoIP call is still active. Finish it before resuming.';
+      notifyListeners();
+      return false;
+    }
+    final reactivated = await _platformAudioService.reactivateAudioSession(
+      isTransmitter: _isSharing || _isTwoWayMicActive,
+    );
+    await _webRtcService.handleInterruptionEnded(
+      shouldResume: reactivated,
+      sessionReactivated: reactivated,
+      isTransmitter: _isSharing || _isTwoWayMicActive,
+    );
+    if (reactivated) {
+      _callState = EchoCallState.connected;
+      _webRtcService.resumeVideoFromBackground();
+      _infoMessage = 'EchoLink call resumed.';
+    }
+    notifyListeners();
+    return reactivated;
+  }
+
+  void minimizeCall() {
+    _isCallMinimized = true;
+    notifyListeners();
+  }
+
+  void restoreCall() {
+    _isCallMinimized = false;
+    notifyListeners();
+  }
+
+  void _startCallDurationTimer() {
+    _callDurationTimer?.cancel();
+    _callDurationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _callDuration += const Duration(seconds: 1);
+      notifyListeners();
+    });
+  }
+
+  void _stopCallDurationTimer() {
+    _callDurationTimer?.cancel();
+    _callDurationTimer = null;
+    _callDuration = Duration.zero;
   }
 
   void setForceRelayMode(bool enabled) {
@@ -596,6 +1453,7 @@ class AppController extends ChangeNotifier {
     _isLocalMuted = false;
     await _webRtcService.disposeSession();
     await _platformAudioService.stopAudioSession();
+    await stopLocationSharing();
   }
 
   Future<bool> _runGuarded(Future<void> Function() action) async {
@@ -617,9 +1475,14 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _quotaTimer?.cancel();
+    _callDurationTimer?.cancel();
     _authSub?.cancel();
     _pairSub?.cancel();
     _sessionSub?.cancel();
+    _callSub?.cancel();
+    _myConsentSub?.cancel();
+    _partnerConsentSub?.cancel();
+    _micRequestsSub?.cancel();
     _diagSub?.cancel();
     _webRtcService.disposeSession();
     super.dispose();

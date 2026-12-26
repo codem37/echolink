@@ -9,6 +9,101 @@ enum SessionStatus {
   error,
 }
 
+/// Supported EchoLink call media modes.
+enum EchoCallType {
+  voice,
+  video,
+}
+
+/// Complete lifecycle states for a voice or video call.
+enum EchoCallState {
+  idle,
+  outgoing,
+  incoming,
+  ringing,
+  connecting,
+  connected,
+  held,
+  reconnecting,
+  busy,
+  rejected,
+  missed,
+  ended,
+  failed,
+}
+
+/// Mutually exclusive audio output routes during a call.
+enum AudioOutputRoute {
+  earpiece,
+  loudspeaker,
+  bluetooth,
+}
+
+extension EchoCallStateLabel on EchoCallState {
+  String get label {
+    switch (this) {
+      case EchoCallState.idle:
+        return 'Idle';
+      case EchoCallState.outgoing:
+        return 'Calling...';
+      case EchoCallState.incoming:
+        return 'Incoming Call';
+      case EchoCallState.ringing:
+        return 'Ringing...';
+      case EchoCallState.connecting:
+        return 'Connecting...';
+      case EchoCallState.connected:
+        return 'Connected';
+      case EchoCallState.held:
+        return 'On Hold (External Call)';
+      case EchoCallState.reconnecting:
+        return 'Reconnecting...';
+      case EchoCallState.busy:
+        return 'Partner Busy (In Another Call)';
+      case EchoCallState.rejected:
+        return 'Call Rejected';
+      case EchoCallState.missed:
+        return 'Missed Call';
+      case EchoCallState.ended:
+        return 'Call Ended';
+      case EchoCallState.failed:
+        return 'Call Failed';
+    }
+  }
+
+  bool get isActive =>
+      this == EchoCallState.outgoing ||
+      this == EchoCallState.incoming ||
+      this == EchoCallState.ringing ||
+      this == EchoCallState.connecting ||
+      this == EchoCallState.connected ||
+      this == EchoCallState.held ||
+      this == EchoCallState.reconnecting;
+}
+
+/// Paired voice/video call invitation & state document.
+class CallSessionRecord {
+  const CallSessionRecord({
+    required this.callId,
+    required this.pairId,
+    required this.callerUid,
+    required this.calleeUid,
+    required this.callType,
+    required this.callState,
+    required this.createdAt,
+    this.connectedAt,
+  });
+
+  final String callId;
+  final String pairId;
+  final String callerUid;
+  final String calleeUid;
+  final EchoCallType callType;
+  final EchoCallState callState;
+  final DateTime createdAt;
+  final DateTime? connectedAt;
+}
+
 /// Accurate real-time WebRTC peer connection phase shown in the UI.
 enum WebRtcConnectionPhase {
   disconnected,

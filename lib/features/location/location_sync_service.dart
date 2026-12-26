@@ -381,6 +381,23 @@ class LocationSyncService {
     _onChanged?.call();
     return remoteOk;
   }
+
+  Future<
+      ({
+        LocationRecord? current,
+        List<LocationRecord> history,
+        String? error,
+      })> fetchCloudLocationHistory({
+    required String pairId,
+    required Future<String?> Function() getIdToken,
+    int limit = 100,
+  }) {
+    return _repository.fetchLocationHistory(
+      pairId: pairId,
+      getIdToken: getIdToken,
+      limit: limit,
+    );
+  }
 }
 
 typedef VoidCallback = void Function();

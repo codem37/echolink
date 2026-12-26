@@ -38,6 +38,10 @@ class PlatformAudioService {
   static const MethodChannel _channel = MethodChannel('com.echolink.app/audio');
 
   VoidCallback? onNotificationStopRequested;
+  VoidCallback? onCallKitAnswerRequested;
+  void Function(bool muted)? onCallKitMuteChanged;
+  VoidCallback? onNotificationMuteToggled;
+  void Function(String? token)? onVoipTokenUpdated;
   void Function(bool bluetoothActive)? onAudioRouteChanged;
   void Function(AudioInterruptionEvent event)? onAudioInterrupted;
   void Function(String state)? onAppLifecycleChanged;
@@ -47,6 +51,22 @@ class PlatformAudioService {
       switch (call.method) {
         case 'onStopSharingRequested':
           onNotificationStopRequested?.call();
+          break;
+        case 'onCallKitAnswerRequested':
+          onCallKitAnswerRequested?.call();
+          break;
+        case 'onCallKitMuteChanged':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final muted = args?['muted'] as bool? ?? false;
+          onCallKitMuteChanged?.call(muted);
+          break;
+        case 'onNotificationMuteToggled':
+          onNotificationMuteToggled?.call();
+          break;
+        case 'onVoipTokenUpdated':
+          final args = call.arguments as Map<dynamic, dynamic>?;
+          final token = args?['token'] as String?;
+          onVoipTokenUpdated?.call(token);
           break;
         case 'onAudioRouteChanged':
           final args = call.arguments as Map<dynamic, dynamic>?;
@@ -106,6 +126,12 @@ class PlatformAudioService {
     return status.isGranted;
   }
 
+  Future<bool> requestCameraPermission() async {
+    if (kIsWeb) return false;
+    final status = await Permission.camera.request();
+    return status.isGranted;
+  }
+
   Future<bool> requestNotificationPermission() async {
     if (kIsWeb || !Platform.isAndroid) return true;
     final status = await Permission.notification.request();
@@ -119,6 +145,94 @@ class PlatformAudioService {
   }
 
   Future<void> openSystemSettings() => openAppSettings();
+
+  /// Starts or promotes the Android voice foreground service by active
+  /// media capabilities (`microphone`, `mediaPlayback`, or both for full-duplex),
+  /// or configures iOS AVAudioSession for the active role.
+  Future<bool> startVoiceForegroundSession({
+    required String partnerName,
+    required bool includeMicrophone,
+    required bool includeMediaPlayback,
+    String callType = 'voice',
+    bool isMuted = false,
+  }) async {
+    if (kIsWeb) return false;
+    if (Platform.isAndroid) {
+      try {
+        final result = await _channel.invokeMethod<bool>(
+          'startVoiceSession',
+          <String, dynamic>{
+            'partnerName': partnerName,
+            'includeMicrophone': includeMicrophone,
+            'includeMediaPlayback': includeMediaPlayback,
+            'callType': callType,
+            'isMuted': isMuted,
+          },
+        );
+        return result ?? false;
+      } on MissingPluginException {
+        return false;
+      } on PlatformException {
+        return false;
+      }
+    }
+    return includeMicrophone
+        ? startTransmitterBackgroundSession(partnerName: partnerName)
+        : startListenerAudioSession();
+  }
+
+  Future<bool> isExternalCallActive() async {
+    if (kIsWeb) return false;
+    try {
+      final active = await _channel.invokeMethod<bool>('isExternalCallActive');
+      return active ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> setNativeAudioRoute(String route) async {
+    if (kIsWeb) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'setAudioRoute',
+        <String, dynamic>{'route': route},
+      );
+    } on MissingPluginException {
+    } on PlatformException {}
+  }
+
+  Future<void> setMicMuted(bool muted) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'setMicMuted',
+        <String, dynamic>{'muted': muted},
+      );
+    } on MissingPluginException {
+    } on PlatformException {}
+  }
+
+  Future<void> reportOutgoingCall({required String partnerName}) async {
+    if (kIsWeb || !Platform.isIOS) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'reportOutgoingCall',
+        <String, dynamic>{'partnerName': partnerName},
+      );
+    } on MissingPluginException {
+    } on PlatformException {}
+  }
+
+  Future<void> reportCallConnected() async {
+    if (kIsWeb || !Platform.isIOS) return;
+    try {
+      await _channel.invokeMethod<void>('reportCallConnected');
+    } on MissingPluginException {
+    } on PlatformException {}
+  }
 
   /// Starts the Android foreground microphone service (with ongoing
   /// notification + Stop button) or configures iOS AVAudioSession for
@@ -166,6 +280,21 @@ class PlatformAudioService {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  /// Returns whether the native voice foreground service is currently active.
+  Future<bool?> getNativeVoiceServiceActive() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      final state = await _channel.invokeMapMethod<String, dynamic>(
+        'getVoiceServiceState',
+      );
+      return state?['isRunning'] as bool?;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
     }
   }
 

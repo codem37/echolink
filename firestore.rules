@@ -66,6 +66,98 @@ service cloud.firestore {
         && request.resource.data.status == 'revoked';
 
       allow delete: if false;
+
+      // Bilateral standing microphone consent: only the owner (uid) can update their own record.
+      match /micConsent/{uid} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.microphoneConsentEnabled is bool
+          && request.resource.data.microphoneSystemPermissionGranted is bool
+          && request.resource.data.microphoneServiceActive is bool
+          && request.resource.data.microphoneStreamActive is bool;
+
+        allow delete: if false;
+      }
+
+      // Session requests from a paired partner: blocked by rules if target's consent is disabled.
+      match /micRequests/{requestId} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.resource.data.requesterUid == request.auth.uid
+          && request.resource.data.targetUid in parentPair().memberUids
+          && request.resource.data.targetUid != request.auth.uid
+          && get(/databases/$(database)/documents/pairs/$(pairId)/micConsent/$(request.resource.data.targetUid)).data.microphoneConsentEnabled == true;
+
+        allow update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.resource.data.pairId == resource.data.pairId
+          && request.resource.data.requesterUid == resource.data.requesterUid
+          && request.resource.data.targetUid == resource.data.targetUid
+          && (
+            (
+              request.auth.uid == resource.data.requesterUid
+              && request.resource.data.status == 'cancelled'
+            )
+            || (
+              request.auth.uid == resource.data.targetUid
+              && request.resource.data.status in ['accepted', 'rejected']
+              && (
+                request.resource.data.status == 'rejected'
+                || get(/databases/$(database)/documents/pairs/$(pairId)/micConsent/$(request.auth.uid)).data.microphoneConsentEnabled == true
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // Voice & video call signaling records (either paired member may initiate, accept, reject, or end).
+      match /calls/{callId} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.resource.data.pairId == pairId
+          && request.resource.data.callerUid in parentPair().memberUids
+          && request.resource.data.calleeUid in parentPair().memberUids
+          && request.resource.data.callerUid != request.resource.data.calleeUid
+          && request.resource.data.callType in ['voice', 'video']
+          && request.resource.data.callState in [
+            'outgoing', 'incoming', 'ringing', 'connecting',
+            'connected', 'held', 'reconnecting', 'busy',
+            'rejected', 'missed', 'ended', 'failed'
+          ];
+
+        allow delete: if false;
+      }
     }
 
     // Live WebRTC signaling sessions keyed by deterministic pairId (no audio stored).
