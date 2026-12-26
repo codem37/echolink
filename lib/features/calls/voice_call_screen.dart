@@ -5,6 +5,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Full-screen Voice Call UI with mutually exclusive audio routing,
 /// independent mic mute and speaker mute, live duration, and minimize control.
@@ -130,14 +131,23 @@ class VoiceCallScreen extends StatelessWidget {
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          controller.callState == EchoCallState.connected
-                              ? _formatDuration(controller.callDuration)
-                              : controller.callState.label,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            color: AppColors.textSecondary,
+                        const SizedBox(height: 8),
+                        TactileWell(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          child: Text(
+                            controller.callState == EchoCallState.connected
+                                ? _formatDuration(controller.callDuration)
+                                : controller.callState.label,
+                            style: AppColors.monoStyle(
+                              fontSize: 16,
+                              color: controller.callState ==
+                                      EchoCallState.connected
+                                  ? AppColors.success
+                                  : AppColors.textSecondary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 12),

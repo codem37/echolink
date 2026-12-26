@@ -6,6 +6,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Full-screen Video Call UI with remote video main view, movable PiP local
 /// camera preview, camera/front-rear toggles, audio output selector, and minimize.
@@ -111,13 +112,22 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        Text(
-                          controller.callState == EchoCallState.connected
-                              ? _formatDuration(controller.callDuration)
-                              : controller.callState.label,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textSecondary,
+                        TactileWell(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            controller.callState == EchoCallState.connected
+                                ? _formatDuration(controller.callDuration)
+                                : controller.callState.label,
+                            style: AppColors.monoStyle(
+                              fontSize: 12,
+                              color: controller.callState ==
+                                      EchoCallState.connected
+                                  ? AppColors.success
+                                  : AppColors.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -138,43 +148,37 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                 left: 12,
                 right: 12,
                 top: 72,
-                child: Card(
-                  color: AppColors.background.withValues(alpha: 0.94),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: AppColors.danger),
-                  ),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.error_outline_rounded,
+                child: TactilePanel(
+                  borderColor: AppColors.danger,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AppColors.danger,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          controller.errorMessage!,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Dismiss error',
+                        icon: const Icon(
+                          Icons.close_rounded,
                           size: 18,
                           color: AppColors.danger,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            controller.errorMessage!,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.danger,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Dismiss error',
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: AppColors.danger,
-                          ),
-                          onPressed: controller.clearMessages,
-                        ),
-                      ],
-                    ),
+                        onPressed: controller.clearMessages,
+                      ),
+                    ],
                   ),
                 ),
               ),

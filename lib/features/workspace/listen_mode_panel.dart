@@ -5,6 +5,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
 import '../../widgets/link_stage.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Talk-tab panel for Person B (Listener).
 class ListenModePanel extends StatelessWidget {
@@ -80,12 +81,12 @@ class ListenModePanel extends StatelessWidget {
             spacing: 10,
             runSpacing: 8,
             children: [
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor:
-                      talkingBack ? AppColors.danger : AppColors.accent,
-                  foregroundColor: AppColors.background,
-                ),
+              TactileKey(
+                isPrimary: !talkingBack,
+                backgroundColor:
+                    talkingBack ? AppColors.danger : AppColors.accent,
+                foregroundColor: AppColors.background,
+                borderColor: talkingBack ? AppColors.danger : AppColors.accent,
                 onPressed: controller.isBusy
                     ? null
                     : () {
@@ -95,32 +96,40 @@ class ListenModePanel extends StatelessWidget {
                           controller.enableTwoWayMic();
                         }
                       },
-                icon: Icon(
-                  talkingBack ? Icons.mic_off_rounded : Icons.mic_rounded,
-                  size: 18,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      talkingBack ? Icons.mic_off_rounded : Icons.mic_rounded,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(talkingBack ? 'Stop Talking' : 'Talk Back'),
+                  ],
                 ),
-                label: Text(talkingBack ? 'Stop Talking' : 'Talk Back'),
               ),
               if (talkingBack)
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: controller.isMyMicMuted
-                        ? AppColors.danger
-                        : AppColors.textPrimary,
-                    side: BorderSide(
-                      color: controller.isMyMicMuted
-                          ? AppColors.danger
-                          : AppColors.border,
-                    ),
-                  ),
+                TactileKey(
+                  foregroundColor: controller.isMyMicMuted
+                      ? AppColors.danger
+                      : AppColors.textPrimary,
+                  borderColor: controller.isMyMicMuted
+                      ? AppColors.danger
+                      : AppColors.border,
                   onPressed: controller.toggleMyMicMute,
-                  icon: Icon(
-                    controller.isMyMicMuted
-                        ? Icons.mic_off_rounded
-                        : Icons.mic_rounded,
-                    size: 18,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        controller.isMyMicMuted
+                            ? Icons.mic_off_rounded
+                            : Icons.mic_rounded,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(controller.isMyMicMuted ? 'Unmute Mic' : 'Mute Mic'),
+                    ],
                   ),
-                  label: Text(controller.isMyMicMuted ? 'Unmute Mic' : 'Mute Mic'),
                 ),
             ],
           ),

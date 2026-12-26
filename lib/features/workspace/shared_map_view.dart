@@ -10,6 +10,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/pairing_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../location/location_model.dart';
 
 /// Shared interactive Map & List View used by both Speak and Listen modes.
@@ -134,188 +135,219 @@ class _SharedMapViewState extends State<SharedMapView>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (widget.onBackToVoice != null) ...[
-                          IconButton(
-                            tooltip: 'Back to Voice Controls',
-                            icon: const Icon(Icons.arrow_back_rounded),
-                            onPressed: widget.onBackToVoice,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(
-                          Icons.map_rounded,
-                          color: AppColors.accent,
-                          size: 20,
+        TactilePanel(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.onBackToVoice != null) ...[
+                        IconButton(
+                          tooltip: 'Back to Voice Controls',
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          onPressed: widget.onBackToVoice,
                         ),
-                        const SizedBox(width: 8),
-                        const Flexible(
-                          child: Text(
-                            'Live Location Map',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                        const SizedBox(width: 4),
+                      ],
+                      const Icon(
+                        Icons.map_rounded,
+                        color: AppColors.accent,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Flexible(
+                        child: Text(
+                          'Live Location Map',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  TactileLatchingKeys<bool>(
+                    options: const [
+                      (value: false, label: 'Map', icon: Icons.map_outlined),
+                      (value: true, label: 'List', icon: Icons.list_rounded),
+                    ],
+                    selected: _showListView,
+                    onChanged: (val) => setState(() => _showListView = val),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TactileWell(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
+                      style: AppColors.monoStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    if (controller.locationPermissionStatus != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Background location: ${controller.locationPermissionStatus!.backgroundGranted ? 'Granted' : 'Not granted'}',
+                        style: AppColors.monoStyle(
+                          fontSize: 12,
+                          color: controller
+                                  .locationPermissionStatus!.backgroundGranted
+                              ? AppColors.success
+                              : AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if (controller.d1QuotaStatus != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
+                        style: AppColors.monoStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (controller.activePair != null &&
+                      controller.user != null &&
+                      controller.activePair!.roleForUid(controller.user!.uid) ==
+                          PairRole.transmitter)
+                    TactileKey(
+                      isPrimary: !controller.isLocationSharing,
+                      backgroundColor: controller.isLocationSharing
+                          ? AppColors.danger
+                          : AppColors.accent,
+                      foregroundColor: AppColors.background,
+                      borderColor: controller.isLocationSharing
+                          ? AppColors.danger
+                          : AppColors.accent,
+                      onPressed: controller.isBusy
+                          ? null
+                          : () {
+                              if (controller.isLocationSharing) {
+                                controller.stopLocationSharing();
+                              } else {
+                                controller.startLocationSharing();
+                              }
+                            },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            controller.isLocationSharing
+                                ? Icons.location_off_rounded
+                                : Icons.my_location_rounded,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              controller.isLocationSharing
+                                  ? 'Stop Sharing'
+                                  : 'Share Location',
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                  StatusPill(
+                    label: controller.isLocationSharing
+                        ? 'GPS SHARING ON'
+                        : 'GPS IDLE',
+                    color: controller.isLocationSharing
+                        ? AppColors.accent
+                        : AppColors.textSecondary,
+                    icon: Icons.my_location_rounded,
+                  ),
+                  StatusPill(
+                    label: '${history.length} RECORDS',
+                    color: history.isNotEmpty
+                        ? AppColors.accent
+                        : AppColors.textSecondary,
+                  ),
+                  TactileKey(
+                    onPressed: controller.isLoadingMapLocations
+                        ? null
+                        : controller.refreshMapLocations,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        controller.isLoadingMapLocations
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 16),
+                        const SizedBox(width: 6),
+                        const Flexible(
+                          child: Text(
+                            'Refresh',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
-                    SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment<bool>(
-                          value: false,
-                          label: Text('Map'),
-                        ),
-                        ButtonSegment<bool>(
-                          value: true,
-                          label: Text('List'),
+                  ),
+                  TactileKey(
+                    onPressed: controller.openLocationAppSettings,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.settings_outlined, size: 16),
+                        SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Location Settings',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
-                      selected: {_showListView},
-                      onSelectionChanged: (sel) {
-                        setState(() => _showListView = sel.first);
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                if (controller.locationPermissionStatus != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Background location: ${controller.locationPermissionStatus!.backgroundGranted ? 'Granted' : 'Not granted'}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: controller.locationPermissionStatus!.backgroundGranted
-                          ? AppColors.success
-                          : AppColors.textSecondary,
                     ),
                   ),
+                  if (!kIsWeb &&
+                      defaultTargetPlatform == TargetPlatform.android)
+                    TactileKey(
+                      onPressed: controller.openBatteryOptimizationSettings,
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.battery_saver_rounded, size: 16),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Battery Settings',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
-                if (controller.d1QuotaStatus != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (controller.activePair != null &&
-                        controller.user != null &&
-                        controller.activePair!.roleForUid(controller.user!.uid) ==
-                            PairRole.transmitter)
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: controller.isLocationSharing
-                              ? AppColors.danger
-                              : AppColors.accent,
-                          foregroundColor: AppColors.background,
-                        ),
-                        onPressed: controller.isBusy
-                            ? null
-                            : () {
-                                if (controller.isLocationSharing) {
-                                  controller.stopLocationSharing();
-                                } else {
-                                  controller.startLocationSharing();
-                                }
-                              },
-                        icon: Icon(
-                          controller.isLocationSharing
-                              ? Icons.location_off_rounded
-                              : Icons.my_location_rounded,
-                          size: 18,
-                        ),
-                        label: Text(
-                          controller.isLocationSharing
-                              ? 'Stop Sharing'
-                              : 'Share Location',
-                        ),
-                      ),
-                    StatusPill(
-                      label: controller.isLocationSharing
-                          ? 'GPS SHARING ON'
-                          : 'GPS IDLE',
-                      color: controller.isLocationSharing
-                          ? AppColors.accent
-                          : AppColors.textSecondary,
-                      icon: Icons.my_location_rounded,
-                    ),
-                    StatusPill(
-                      label: '${history.length} RECORDS',
-                      color: history.isNotEmpty
-                          ? AppColors.accent
-                          : AppColors.textSecondary,
-                    ),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      onPressed: controller.isLoadingMapLocations
-                          ? null
-                          : controller.refreshMapLocations,
-                      icon: controller.isLoadingMapLocations
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text('Refresh'),
-                    ),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      onPressed: controller.openLocationAppSettings,
-                      icon: const Icon(Icons.settings_outlined, size: 16),
-                      label: const Text('Location Settings'),
-                    ),
-                    if (!kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android)
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                        ),
-                        onPressed: controller.openBatteryOptimizationSettings,
-                        icon: const Icon(Icons.battery_saver_rounded, size: 16),
-                        label: const Text('Battery Settings'),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -357,51 +389,50 @@ class _SharedMapViewState extends State<SharedMapView>
           const SizedBox(height: 12),
         ],
         if (controller.locationError != null) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  const Icon(Icons.gps_off_rounded, color: AppColors.danger),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      controller.locationError!,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.danger,
-                      ),
+          TactilePanel(
+            borderColor: AppColors.danger,
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const Icon(Icons.gps_off_rounded, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    controller.locationError!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.danger,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
         ],
         if (controller.mapLocationError != null) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  const Icon(Icons.error_outline_rounded, color: AppColors.danger),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      controller.mapLocationError!,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.danger,
-                      ),
+          TactilePanel(
+            borderColor: AppColors.danger,
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline_rounded, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    controller.mapLocationError!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.danger,
                     ),
                   ),
-                  TextButton(
-                    onPressed: controller.refreshMapLocations,
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
+                ),
+                TactileKey(
+                  minHeight: 40,
+                  onPressed: controller.refreshMapLocations,
+                  child: const Text('Retry'),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
@@ -538,43 +569,48 @@ class _SharedMapViewState extends State<SharedMapView>
             ),
           ),
           const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: activePoint == null
-                  ? const Text(
-                      'Location Information: Waiting for first verified coordinate.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textSecondary,
-                      ),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '$partnerName / Active Marker',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Coordinates: ${activePoint.latitude.toStringAsFixed(5)}, ${activePoint.longitude.toStringAsFixed(5)}',
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Accuracy: ±${activePoint.accuracy.toStringAsFixed(1)} m · Recorded: ${_formatUtc(activePoint.recordedAt)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
+          TactilePanel(
+            padding: const EdgeInsets.all(16),
+            child: activePoint == null
+                ? const Text(
+                    'Location Information: Waiting for first verified coordinate.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
                     ),
-            ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$partnerName / Active Marker',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TactileWell(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Coordinates: ${activePoint.latitude.toStringAsFixed(5)}, ${activePoint.longitude.toStringAsFixed(5)}',
+                              style: AppColors.monoStyle(fontSize: 13),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Accuracy: ±${activePoint.accuracy.toStringAsFixed(1)} m · Recorded: ${_formatUtc(activePoint.recordedAt)}',
+                              style: AppColors.monoStyle(
+                                fontSize: 11.5,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ] else ...[
           Card(

@@ -6,6 +6,7 @@ import '../../core/config/webrtc_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Screen 8: Connection Status & WebRTC Diagnostics.
 class ConnectionStatusScreen extends StatelessWidget {
@@ -52,10 +53,9 @@ class ConnectionStatusScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
+            TactilePanel(
+              padding: const EdgeInsets.all(20),
+              child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     StatusPill(
@@ -141,7 +141,6 @@ class ConnectionStatusScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-              ),
             ),
             const SizedBox(height: 14),
             Card(
@@ -241,7 +240,10 @@ class _DiagRow extends StatelessWidget {
                 child: Text(
                   value,
                   textAlign: TextAlign.end,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: AppColors.monoStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],

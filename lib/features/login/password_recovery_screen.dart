@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/tactile/tactile.dart';
 
 class PasswordRecoveryScreen extends StatefulWidget {
   const PasswordRecoveryScreen({super.key});
@@ -79,15 +80,9 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                 ],
                 if (controller.infoMessage != null) ...[
                   const SizedBox(height: 14),
-                  Container(
+                  TactilePanel(
+                    borderColor: AppColors.accent,
                     padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: AppColors.accent.withValues(alpha: 0.4),
-                      ),
-                    ),
                     child: Text(
                       controller.infoMessage!,
                       style: const TextStyle(color: AppColors.accent),
@@ -95,9 +90,10 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                   ),
                 ],
                 const SizedBox(height: 24),
-                FilledButton(
+                TactileKey(
+                  isPrimary: true,
                   onPressed: controller.isBusy ? null : _submit,
-                  child: const Text('Send Reset Email'),
+                  child: const Center(child: Text('Send Reset Email')),
                 ),
               ],
             ),

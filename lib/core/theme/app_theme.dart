@@ -7,6 +7,10 @@ class AppColors {
   static const Color background = Color(0xFF15162B);
   static const Color surface = Color(0xFF1F2140);
   static const Color surfaceElevated = Color(0xFF2B2E55);
+  static const Color surfaceHighlight = Color(0xFF3A3E70);
+  static const Color surfaceShadow = Color(0xFF0A0B18);
+  static const Color wellBackground = Color(0xFF101122);
+  static const Color wellBorder = Color(0xFF2B2E55);
   static const Color border = Color(0xFF454980);
   static const Color accent = Color(0xFFFFC15E);
   static const Color partner = Color(0xFF5ED3E6);
@@ -16,6 +20,20 @@ class AppColors {
   static const Color textMuted = textSecondary;
   static const Color danger = Color(0xFFFF5D73);
   static const Color secondaryButton = border;
+
+  static TextStyle monoStyle({
+    double fontSize = 13,
+    FontWeight fontWeight = FontWeight.w600,
+    Color color = textPrimary,
+  }) {
+    return TextStyle(
+      fontFamily: 'monospace',
+      fontFeatures: const [FontFeature.tabularFigures()],
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+    );
+  }
 }
 
 class AppTheme {

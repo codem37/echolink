@@ -7,6 +7,7 @@ import '../../models/pairing_models.dart';
 import '../../models/session_models.dart';
 import '../../widgets/echolink_widgets.dart';
 import '../../widgets/microphone_consent_card.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../../widgets/turn_usage_card.dart';
 import '../calls/active_call_banner.dart';
 import '../settings/connection_status_screen.dart';
@@ -140,119 +141,117 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
             const SizedBox(height: 12),
           ],
           if (controller.errorMessage != null) ...[
-            Card(
-              color: AppColors.danger.withValues(alpha: 0.14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: const BorderSide(color: AppColors.danger),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.error_outline_rounded,
+            TactilePanel(
+              borderColor: AppColors.danger,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      controller.errorMessage!,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.danger,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss error',
+                    icon: const Icon(
+                      Icons.close_rounded,
                       size: 18,
                       color: AppColors.danger,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        controller.errorMessage!,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppColors.danger,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Dismiss error',
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: AppColors.danger,
-                      ),
-                      onPressed: controller.clearMessages,
-                    ),
-                  ],
-                ),
+                    onPressed: controller.clearMessages,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
           ],
           if (controller.infoMessage != null) ...[
-            Card(
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.info_outline_rounded,
-                      size: 18,
-                      color: AppColors.accent,
+            TactilePanel(
+              elevated: true,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      controller.infoMessage!,
+                      style: const TextStyle(fontSize: 13),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        controller.infoMessage!,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Dismiss message',
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: controller.clearMessages,
-                    ),
-                  ],
-                ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss message',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: controller.clearMessages,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
           ],
           if (pendingReq != null) ...[
-            Card(
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.mic_none_rounded,
-                      size: 20,
-                      color: AppColors.accent,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '$partnerName requests microphone',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
+            TactilePanel(
+              borderColor: AppColors.accent,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.mic_none_rounded,
+                    size: 20,
+                    color: AppColors.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '$partnerName requests microphone',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => controller.respondToMicRequest(
-                        pendingReq,
-                        accept: false,
-                      ),
-                      child: const Text('Decline'),
+                  ),
+                  TactileKey(
+                    minHeight: 40,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                    const SizedBox(width: 6),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(48, 40),
-                      ),
-                      onPressed: () => controller.respondToMicRequest(
-                        pendingReq,
-                        accept: true,
-                      ),
-                      child: const Text('Accept'),
+                    onPressed: () => controller.respondToMicRequest(
+                      pendingReq,
+                      accept: false,
                     ),
-                  ],
-                ),
+                    child: const Text('Decline'),
+                  ),
+                  const SizedBox(width: 6),
+                  TactileKey(
+                    isPrimary: true,
+                    minHeight: 40,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    onPressed: () => controller.respondToMicRequest(
+                      pendingReq,
+                      accept: true,
+                    ),
+                    child: const Text('Accept'),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
@@ -486,25 +485,19 @@ class _SettingsTabContent extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Allow partner tones',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              value: controller.allowPartnerTones,
-              activeTrackColor: AppColors.accent,
-              onChanged: controller.setAllowPartnerTones,
-            ),
+        TactilePanel(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: TactileSwitchTile(
+            title: 'Allow partner tones',
+            value: controller.allowPartnerTones,
+            onChanged: controller.setAllowPartnerTones,
           ),
         ),
         const SizedBox(height: 12),
         const MicrophoneConsentCard(),
         const SizedBox(height: 12),
-        Card(
+        TactilePanel(
+          padding: EdgeInsets.zero,
           child: Column(
             children: [
               ListTile(
@@ -538,30 +531,53 @@ class _SettingsTabContent extends StatelessWidget {
           onRefresh: controller.refreshTurnStatus,
         ),
         const SizedBox(height: 16),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: AppColors.danger,
-            side: const BorderSide(color: AppColors.danger),
-          ),
+        TactileKey(
+          borderColor: AppColors.danger,
+          foregroundColor: AppColors.danger,
           onPressed: controller.isBusy ? null : onDeleteHistory,
-          icon: const Icon(Icons.delete_outline_rounded),
-          label: const Text('Delete Location History'),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: AppColors.danger,
-            side: const BorderSide(color: AppColors.danger),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.delete_outline_rounded),
+              SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'Delete Location History',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
-          onPressed: controller.isBusy ? null : onUnpair,
-          icon: const Icon(Icons.link_off_rounded),
-          label: const Text('Unpair'),
         ),
         const SizedBox(height: 10),
-        OutlinedButton.icon(
+        TactileKey(
+          borderColor: AppColors.danger,
+          foregroundColor: AppColors.danger,
+          onPressed: controller.isBusy ? null : onUnpair,
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.link_off_rounded),
+              SizedBox(width: 8),
+              Flexible(
+                child: Text('Unpair', overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        TactileKey(
           onPressed: controller.isBusy ? null : controller.signOut,
-          icon: const Icon(Icons.logout_rounded),
-          label: const Text('Sign Out'),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.logout_rounded),
+              SizedBox(width: 8),
+              Flexible(
+                child: Text('Sign Out', overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -583,67 +599,55 @@ class _TalkActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surfaceElevated,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onPressed,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 60),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
+    return TactileKey(
+      minHeight: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+      onPressed: onPressed,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 20, color: AppColors.textPrimary),
-                  const SizedBox(height: 4),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (badgeText != null)
-                Positioned(
-                  top: -4,
-                  right: 0,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Text(
-                      badgeText!,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+              Icon(icon, size: 20),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
+              ),
             ],
           ),
-        ),
+          if (badgeText != null)
+            Positioned(
+              top: -4,
+              right: 0,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.wellBackground,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  badgeText!,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -662,28 +666,11 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: color),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-        ],
-      ),
+    final active = color != AppColors.textSecondary && color != AppColors.textMuted;
+    return TactileLed(
+      label: label,
+      active: active,
+      color: color,
     );
   }
 }

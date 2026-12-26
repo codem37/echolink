@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../registration/register_screen.dart';
 import 'password_recovery_screen.dart';
 
@@ -123,18 +124,21 @@ class _LoginScreenState extends State<LoginScreen> {
                   _ErrorBanner(message: controller.errorMessage!),
                 ],
                 const SizedBox(height: 18),
-                FilledButton(
+                TactileKey(
+                  isPrimary: true,
                   onPressed: controller.isBusy ? null : _submit,
-                  child: controller.isBusy
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: AppColors.background,
-                          ),
-                        )
-                      : const Text('Sign In'),
+                  child: Center(
+                    child: controller.isBusy
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.background,
+                            ),
+                          )
+                        : const Text('Sign In'),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(

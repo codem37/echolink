@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Full-screen Incoming Voice / Video Call overlay with Accept & Reject.
 class IncomingCallOverlay extends StatelessWidget {
@@ -27,43 +28,37 @@ class IncomingCallOverlay extends StatelessWidget {
           child: Column(
             children: [
               if (controller.errorMessage != null) ...[
-                Card(
-                  color: AppColors.danger.withValues(alpha: 0.14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: AppColors.danger),
-                  ),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.error_outline_rounded,
+                TactilePanel(
+                  borderColor: AppColors.danger,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AppColors.danger,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          controller.errorMessage!,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Dismiss error',
+                        icon: const Icon(
+                          Icons.close_rounded,
                           size: 18,
                           color: AppColors.danger,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            controller.errorMessage!,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.danger,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Dismiss error',
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: AppColors.danger,
-                          ),
-                          onPressed: controller.clearMessages,
-                        ),
-                      ],
-                    ),
+                        onPressed: controller.clearMessages,
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -108,30 +103,41 @@ class IncomingCallOverlay extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.danger,
-                        foregroundColor: AppColors.background,
-                      ),
+                    child: TactileKey(
+                      isPrimary: true,
+                      backgroundColor: AppColors.danger,
+                      foregroundColor: AppColors.background,
+                      borderColor: AppColors.danger,
                       onPressed: controller.rejectIncomingCall,
-                      icon: const Icon(Icons.call_end_rounded),
-                      label: const Text('Reject'),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.call_end_rounded),
+                          SizedBox(width: 8),
+                          Text('Reject'),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: AppColors.background,
-                      ),
+                    child: TactileKey(
+                      isPrimary: true,
                       onPressed: controller.isBusy
                           ? null
                           : controller.acceptIncomingCall,
-                      icon: Icon(
-                        isVideo ? Icons.videocam_rounded : Icons.call_rounded,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            isVideo
+                                ? Icons.videocam_rounded
+                                : Icons.call_rounded,
+                          ),
+                          const SizedBox(width: 8),
+                          const Text('Accept'),
+                        ],
                       ),
-                      label: const Text('Accept'),
                     ),
                   ),
                 ],

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../login/login_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -124,15 +125,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 if (controller.errorMessage != null) ...[
                   const SizedBox(height: 14),
-                  Container(
+                  TactilePanel(
+                    borderColor: AppColors.danger,
                     padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.danger.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: AppColors.danger.withValues(alpha: 0.45),
-                      ),
-                    ),
                     child: Text(
                       controller.errorMessage!,
                       style: const TextStyle(
@@ -143,9 +138,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                 ],
                 const SizedBox(height: 24),
-                FilledButton(
+                TactileKey(
+                  isPrimary: true,
                   onPressed: controller.isBusy ? null : _submit,
-                  child: controller.isBusy
+                  child: Center(
+                    child: controller.isBusy
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -155,6 +152,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           ),
                         )
                       : const Text('Create Account'),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(

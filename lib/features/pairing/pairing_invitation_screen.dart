@@ -6,6 +6,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/pairing_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../settings/account_settings_screen.dart';
 import '../settings/privacy_permissions_screen.dart';
 import 'pairing_confirmation_screen.dart';
@@ -95,114 +96,119 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                 const LocalPreviewBanner(),
                 const SizedBox(height: 14),
               ],
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'OPTION 1 · INVITE YOUR PARTNER',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.2,
-                        ),
+              TactilePanel(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'OPTION 1 · INVITE YOUR PARTNER',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
                       ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Choose your role for this two-person connection:',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Choose your role for this two-person connection:',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
                       ),
-                      const SizedBox(height: 14),
-                      SegmentedButton<PairRole>(
-                        segments: const [
-                          ButtonSegment(
+                    ),
+                    const SizedBox(height: 14),
+                    Center(
+                      child: TactileLatchingKeys<PairRole>(
+                        options: const [
+                          (
                             value: PairRole.transmitter,
-                            label: Text('Person A (Mic)'),
-                            icon: Icon(Icons.mic_none_rounded),
+                            label: 'Person A (Mic)',
+                            icon: Icons.mic_none_rounded,
                           ),
-                          ButtonSegment(
+                          (
                             value: PairRole.listener,
-                            label: Text('Person B (Listen)'),
-                            icon: Icon(Icons.headphones_rounded),
+                            label: 'Person B (Listen)',
+                            icon: Icons.headphones_rounded,
                           ),
                         ],
-                        selected: {_myRole},
-                        onSelectionChanged: (sel) =>
-                            setState(() => _myRole = sel.first),
+                        selected: _myRole,
+                        onChanged: (val) => setState(() => _myRole = val),
                       ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: controller.isBusy ? null : _generateInvite,
-                        icon: const Icon(Icons.qr_code_2_rounded),
-                        label: const Text('Generate One-Time Invite'),
+                    ),
+                    const SizedBox(height: 16),
+                    TactileKey(
+                      isPrimary: true,
+                      onPressed: controller.isBusy ? null : _generateInvite,
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.qr_code_2_rounded),
+                          SizedBox(width: 8),
+                          Text('Generate One-Time Invite'),
+                        ],
                       ),
-                      if (invite != null) ...[
-                        const SizedBox(height: 18),
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: AppColors.accent.withValues(alpha: 0.4),
+                    ),
+                    if (invite != null) ...[
+                      const SizedBox(height: 18),
+                      TactileWell(
+                        padding: const EdgeInsets.all(16),
+                        borderColor: AppColors.accent.withValues(alpha: 0.4),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'SHARE THIS ONE-TIME CODE',
+                              style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.1,
+                              ),
                             ),
-                          ),
-                          child: Column(
-                            children: [
-                              const Text(
-                                'SHARE THIS ONE-TIME CODE',
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.1,
-                                ),
+                            const SizedBox(height: 8),
+                            SelectableText(
+                              invite.inviteCode,
+                              style: AppColors.monoStyle(
+                                color: AppColors.accent,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                              ).copyWith(letterSpacing: 4),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Expires in 15 minutes · Single use only',
+                              style: TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 12,
                               ),
-                              const SizedBox(height: 8),
-                              SelectableText(
-                                invite.inviteCode,
-                                style: const TextStyle(
-                                  color: AppColors.accent,
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 4,
-                                ),
+                            ),
+                            const SizedBox(height: 10),
+                            TactileKey(
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: invite.inviteCode),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Invite code copied.'),
+                                  ),
+                                );
+                              },
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.copy_rounded, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Copy Code'),
+                                ],
                               ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Expires in 15 minutes · Single use only',
-                                style: const TextStyle(
-                                  color: AppColors.textMuted,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  Clipboard.setData(
-                                    ClipboardData(text: invite.inviteCode),
-                                  );
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Invite code copied.'),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.copy_rounded, size: 18),
-                                label: const Text('Copy Code'),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),

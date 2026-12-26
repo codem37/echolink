@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
+import 'tactile/tactile.dart';
 
 /// Animated emerald-green audio waveform bars for active transmit/receive states.
 class AudioWaveformVisualizer extends StatefulWidget {
@@ -41,11 +42,23 @@ class _AudioWaveformVisualizerState extends State<AudioWaveformVisualizer>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    if (disableAnimations || !widget.active) {
+      if (_controller.isAnimating) _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant AudioWaveformVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !_controller.isAnimating) {
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
+    if (!disableAnimations && widget.active && !_controller.isAnimating) {
       _controller.repeat();
-    } else if (!widget.active && _controller.isAnimating) {
+    } else if ((disableAnimations || !widget.active) && _controller.isAnimating) {
       _controller.stop();
     }
   }
@@ -105,34 +118,12 @@ class StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
-              ),
-            ),
-          ),
-        ],
-      ),
+    final isActive =
+        color != AppColors.textSecondary && color != AppColors.textMuted;
+    return TactileLed(
+      label: label,
+      active: isActive,
+      color: color,
     );
   }
 }
@@ -143,14 +134,10 @@ class LocalPreviewBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
+    return TactilePanel(
+      elevated: true,
+      borderRadius: 14,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
-      ),
       child: const Row(
         children: [
           Icon(Icons.info_outline, color: AppColors.accent, size: 18),

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../../widgets/tactile/tactile.dart';
 
 /// Screen 9: Privacy and Permissions.
 class PrivacyPermissionsScreen extends StatefulWidget {
@@ -35,10 +36,9 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
+            TactilePanel(
+              padding: const EdgeInsets.all(20),
+              child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
@@ -94,20 +94,24 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
                       onRequest: controller.requestBluetoothPermission,
                     ),
                     const SizedBox(height: 16),
-                    OutlinedButton.icon(
+                    TactileKey(
                       onPressed: controller.openAppSettings,
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('Open System App Settings'),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.open_in_new_rounded, size: 18),
+                          SizedBox(width: 8),
+                          Text('Open System App Settings'),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
             ),
             const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
+            TactilePanel(
+              padding: const EdgeInsets.all(20),
+              child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: const [
                     Text(
@@ -133,7 +137,6 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
                     ),
                   ],
                 ),
-              ),
             ),
           ],
         ),
@@ -184,15 +187,13 @@ class _PermissionTile extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         granted
-            ? const Text(
-                'Granted',
-                style: TextStyle(
-                  color: AppColors.accent,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
-                ),
+            ? const TactileLed(
+                label: 'Granted',
+                active: true,
+                color: AppColors.success,
               )
-            : TextButton(
+            : TactileKey(
+                minHeight: 48,
                 onPressed: onRequest,
                 child: const Text('Grant'),
               ),

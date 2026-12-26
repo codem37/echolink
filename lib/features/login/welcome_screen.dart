@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 import '../registration/register_screen.dart';
 import 'login_screen.dart';
 
@@ -99,33 +100,31 @@ class WelcomeScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 28),
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                children: const [
-                                  _FeatureRow(
-                                    icon: Icons.mic_rounded,
-                                    title: 'Person A Controls the Mic',
-                                    subtitle:
-                                        'Person B can never activate your microphone remotely.',
-                                  ),
-                                  Divider(height: 24),
-                                  _FeatureRow(
-                                    icon: Icons.lock_outline_rounded,
-                                    title: 'Strictly Two Authorized Users',
-                                    subtitle:
-                                        'One-time expiring invitation codes enforced in Firestore rules.',
-                                  ),
-                                  Divider(height: 24),
-                                  _FeatureRow(
-                                    icon: Icons.no_photography_outlined,
-                                    title: 'Zero Audio Recording',
-                                    subtitle:
-                                        'Live DTLS-SRTP media stream only — never saved to disk or cloud.',
-                                  ),
-                                ],
-                              ),
+                          const TactilePanel(
+                            padding: EdgeInsets.all(20),
+                            child: Column(
+                              children: [
+                                _FeatureRow(
+                                  icon: Icons.mic_rounded,
+                                  title: 'Person A Controls the Mic',
+                                  subtitle:
+                                      'Person B can never activate your microphone remotely.',
+                                ),
+                                Divider(height: 24),
+                                _FeatureRow(
+                                  icon: Icons.lock_outline_rounded,
+                                  title: 'Strictly Two Authorized Users',
+                                  subtitle:
+                                      'One-time expiring invitation codes enforced in Firestore rules.',
+                                ),
+                                Divider(height: 24),
+                                _FeatureRow(
+                                  icon: Icons.no_photography_outlined,
+                                  title: 'Zero Audio Recording',
+                                  subtitle:
+                                      'Live DTLS-SRTP media stream only — never saved to disk or cloud.',
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -134,7 +133,8 @@ class WelcomeScreen extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        FilledButton(
+                        TactileKey(
+                          isPrimary: true,
                           onPressed: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -142,10 +142,10 @@ class WelcomeScreen extends StatelessWidget {
                               ),
                             );
                           },
-                          child: const Text('Create Account'),
+                          child: const Center(child: Text('Create Account')),
                         ),
                         const SizedBox(height: 12),
-                        OutlinedButton(
+                        TactileKey(
                           onPressed: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -153,7 +153,7 @@ class WelcomeScreen extends StatelessWidget {
                               ),
                             );
                           },
-                          child: const Text('Sign In'),
+                          child: const Center(child: Text('Sign In')),
                         ),
                       ],
                     ),

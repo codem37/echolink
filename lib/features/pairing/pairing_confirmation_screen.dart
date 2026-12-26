@@ -5,6 +5,7 @@ import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/pairing_models.dart';
 import '../../widgets/echolink_widgets.dart';
+import '../../widgets/tactile/tactile.dart';
 
 class PairingConfirmationScreen extends StatelessWidget {
   const PairingConfirmationScreen({
@@ -29,41 +30,39 @@ class PairingConfirmationScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const StatusPill(
-                        label: 'ONE-TIME INVITATION',
-                        color: AppColors.accent,
-                        icon: Icons.verified_outlined,
+              TactilePanel(
+                padding: const EdgeInsets.all(22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const StatusPill(
+                      label: 'ONE-TIME INVITATION',
+                      color: AppColors.accent,
+                      icon: Icons.verified_outlined,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Pair with ${invite.creatorName}',
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
                       ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Pair with ${invite.creatorName}',
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        invite.creatorEmail,
-                        style: const TextStyle(color: AppColors.textSecondary),
-                      ),
-                      const Divider(height: 28),
-                      _InfoLine(label: 'Invitation Code', value: invite.inviteCode),
-                      const SizedBox(height: 10),
-                      _InfoLine(label: 'Your Assigned Role', value: yourRole),
-                      const SizedBox(height: 10),
-                      const _InfoLine(
-                        label: 'Connection Limit',
-                        value: 'Strictly 2 authorized accounts',
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      invite.creatorEmail,
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                    const Divider(height: 28),
+                    _InfoLine(label: 'Invitation Code', value: invite.inviteCode),
+                    const SizedBox(height: 10),
+                    _InfoLine(label: 'Your Assigned Role', value: yourRole),
+                    const SizedBox(height: 10),
+                    const _InfoLine(
+                      label: 'Connection Limit',
+                      value: 'Strictly 2 authorized accounts',
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),

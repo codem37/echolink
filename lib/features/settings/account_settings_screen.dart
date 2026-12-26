@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/pairing_models.dart';
+import '../../widgets/tactile/tactile.dart';
 import 'connection_status_screen.dart';
 import 'privacy_permissions_screen.dart';
 
@@ -24,10 +25,9 @@ class AccountSettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.all(20),
           children: [
             if (user != null)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Row(
+              TactilePanel(
+                padding: const EdgeInsets.all(20),
+                child: Row(
                     children: [
                       CircleAvatar(
                         radius: 26,
@@ -67,10 +67,10 @@ class AccountSettingsScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                ),
               ),
             const SizedBox(height: 14),
-            Card(
+            TactilePanel(
+              padding: EdgeInsets.zero,
               child: Column(
                 children: [
                   ListTile(

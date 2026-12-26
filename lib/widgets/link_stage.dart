@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme/app_theme.dart';
 import '../models/session_models.dart';
+import 'tactile/tactile.dart';
 
 enum LinkStageMode {
   idle,
@@ -153,53 +155,40 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
       LinkStageMode.idle => AppColors.textSecondary,
     };
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.statusLine,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
+    return TactilePanel(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.statusLine,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: statusColor.withValues(alpha: 0.5)),
-                  ),
-                  child: Text(
-                    mode == LinkStageMode.connected
-                        ? 'LIVE'
-                        : (mode == LinkStageMode.connecting
-                            ? 'LINKING'
-                            : (mode == LinkStageMode.interrupted
-                                ? 'PAUSED'
-                                : (mode == LinkStageMode.muted
-                                    ? 'MUTED'
-                                    : (mode == LinkStageMode.partnerReady
-                                        ? 'READY'
-                                        : 'IDLE')))),
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              TactileLed(
+                label: mode == LinkStageMode.connected
+                    ? 'LIVE'
+                    : (mode == LinkStageMode.connecting
+                        ? 'LINKING'
+                        : (mode == LinkStageMode.interrupted
+                            ? 'PAUSED'
+                            : (mode == LinkStageMode.muted
+                                ? 'MUTED'
+                                : (mode == LinkStageMode.partnerReady
+                                    ? 'READY'
+                                    : 'IDLE')))),
+                active: mode != LinkStageMode.idle,
+                color: statusColor,
+              ),
+            ],
+          ),
             const SizedBox(height: 16),
             AnimatedBuilder(
               animation: Listenable.merge([_loopController, _toneController]),
@@ -284,7 +273,6 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -654,7 +642,12 @@ class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
                       ),
                       tooltip: widget.mainLabel,
                       icon: Icon(widget.mainIcon, size: 32),
-                      onPressed: widget.isEnabled ? widget.onMainPressed : null,
+                      onPressed: widget.isEnabled
+                          ? () {
+                              HapticFeedback.lightImpact();
+                              widget.onMainPressed?.call();
+                            }
+                          : null,
                     ),
                   ),
                 ),
@@ -740,7 +733,10 @@ class _SmallRoundControl extends StatelessWidget {
           ),
         ),
         icon: Icon(icon, size: 22),
-        onPressed: onPressed,
+        onPressed: () {
+          HapticFeedback.lightImpact();
+          onPressed();
+        },
       ),
     );
   }
