@@ -5,7 +5,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
-import '../../core/config/app_config.dart';
 import '../../core/config/webrtc_config.dart';
 import '../../models/pairing_models.dart';
 import '../../models/session_models.dart';
@@ -43,6 +42,7 @@ class WebRtcAudioService {
   final List<RTCRtpSender> _localSenders = [];
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sessionSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _iceSub;
+  Timer? _heartbeatTimer;
   final List<RTCIceCandidate> _pendingRemoteCandidates = [];
   bool _remoteDescriptionSet = false;
   bool _localMuted = false;
@@ -172,7 +172,8 @@ class WebRtcAudioService {
     final sessionRef = db.collection('sessions').doc(pair.pairId);
     final sessionNonce = _generateNonce();
     final now = DateTime.now();
-    final expiresAt = now.add(AppConfig.sessionLifetime);
+    const heartbeatTtl = Duration(minutes: 3);
+    final expiresAt = now.add(heartbeatTtl);
 
     // Acquire microphone (and camera for video calls) only on explicit user action.
     _localStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
@@ -258,6 +259,14 @@ class WebRtcAudioService {
       'createdAt': Timestamp.fromDate(now),
       'expiresAt': Timestamp.fromDate(expiresAt),
       'lastUpdatedAt': FieldValue.serverTimestamp(),
+    });
+
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      unawaited(sessionRef.update(<String, dynamic>{
+        'expiresAt': Timestamp.fromDate(DateTime.now().add(heartbeatTtl)),
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      }).catchError((_) {}));
     });
 
     // Listen for Person B's SDP answer or two-way renegotiation requests matching this sessionNonce.
@@ -974,6 +983,8 @@ class WebRtcAudioService {
   }
 
   Future<void> disposeSession() async {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     await _sessionSub?.cancel();
     _sessionSub = null;
     await _iceSub?.cancel();

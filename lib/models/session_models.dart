@@ -162,6 +162,9 @@ class LiveAudioSession {
 
   bool get isActive =>
       !DateTime.now().isAfter(expiresAt) &&
+      !(lastUpdatedAt != null &&
+          DateTime.now().difference(lastUpdatedAt!) >
+              const Duration(minutes: 3)) &&
       (status == SessionStatus.starting ||
           status == SessionStatus.sharing ||
           status == SessionStatus.connected ||

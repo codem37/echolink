@@ -30,7 +30,7 @@ Configure these encrypted secrets in `cloudflare_worker/` (never commit values):
 - `TURN_KEY_ID` — Cloudflare Realtime TURN key ID
 - `TURN_KEY_API_TOKEN` — Cloudflare Realtime TURN API token
 - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID (TURN analytics)
-- `CLOUDFLARE_API_TOKEN` — Cloudflare API token with TURN analytics read access
+- `CLOUDFLARE_ANALYTICS_API_TOKEN` — Cloudflare API token with TURN analytics read access
 - `FIREBASE_PROJECT_ID` — Firebase project ID (`echolink-7a0c8`)
 - `FIREBASE_SERVICE_ACCOUNT_JSON` — Service account JSON for Android FCM `/ping` delivery
 

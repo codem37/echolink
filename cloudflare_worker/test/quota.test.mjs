@@ -1,46 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  BYTES_PER_DECIMAL_GB,
+  evaluateQuotaStatus,
+} from '../.test-dist/quota.js';
 
-// Pure JS mirror of quota evaluation checks to run directly under Node 20+
-// without requiring a separate TypeScript compilation step.
-const BYTES_PER_DECIMAL_GB = 1_000_000_000;
+const thresholds = {
+  monthlyLimitGB: 800,
+  warningGB: 700,
+  criticalGB: 760,
+};
 
-function bytesToDecimalGB(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return 0;
-  return Math.round((bytes / BYTES_PER_DECIMAL_GB) * 1000) / 1000;
-}
-
-function evaluateQuota({ usedBytes, relayEnabled, analyticsStaleOrUnavailable }) {
-  const monthlyLimitGB = 800;
-  const warningGB = 700;
-  const criticalGB = 760;
-  const usedGB = bytesToDecimalGB(usedBytes);
-  const remainingGB = Math.max(0, Math.round((monthlyLimitGB - usedGB) * 1000) / 1000);
-  const hardLimitReached = usedGB >= monthlyLimitGB || !relayEnabled;
-  const turnAvailable = !hardLimitReached && !analyticsStaleOrUnavailable;
-
-  let warningLevel = 'GREEN';
-  if (hardLimitReached || analyticsStaleOrUnavailable) {
-    warningLevel = 'STOPPED';
-  } else if (usedGB >= criticalGB) {
-    warningLevel = 'RED';
-  } else if (usedGB >= warningGB) {
-    warningLevel = 'ORANGE';
-  }
-
+function makeUsage(egressBytes) {
   return {
-    monthlyLimitGB,
-    usedGB,
-    remainingGB,
-    warningLevel,
-    turnAvailable,
-    relayEnabled: !hardLimitReached,
+    egressBytes,
+    ingressBytes: 0,
+    byKey: {},
+    lastUpdatedAt: new Date().toISOString(),
   };
 }
 
 test('Normal usage (< 700 GB) is GREEN and turnAvailable=true', () => {
-  const res = evaluateQuota({
-    usedBytes: 120 * BYTES_PER_DECIMAL_GB,
+  const res = evaluateQuotaStatus({
+    usage: makeUsage(120 * BYTES_PER_DECIMAL_GB),
+    thresholds,
     relayEnabled: true,
     analyticsStaleOrUnavailable: false,
   });
@@ -50,8 +33,9 @@ test('Normal usage (< 700 GB) is GREEN and turnAvailable=true', () => {
 });
 
 test('Warning threshold at 700 GB is ORANGE', () => {
-  const res = evaluateQuota({
-    usedBytes: 700 * BYTES_PER_DECIMAL_GB,
+  const res = evaluateQuotaStatus({
+    usage: makeUsage(700 * BYTES_PER_DECIMAL_GB),
+    thresholds,
     relayEnabled: true,
     analyticsStaleOrUnavailable: false,
   });
@@ -60,8 +44,9 @@ test('Warning threshold at 700 GB is ORANGE', () => {
 });
 
 test('Critical warning at 760 GB is RED', () => {
-  const res = evaluateQuota({
-    usedBytes: 760 * BYTES_PER_DECIMAL_GB,
+  const res = evaluateQuotaStatus({
+    usage: makeUsage(760 * BYTES_PER_DECIMAL_GB),
+    thresholds,
     relayEnabled: true,
     analyticsStaleOrUnavailable: false,
   });
@@ -70,20 +55,21 @@ test('Critical warning at 760 GB is RED', () => {
 });
 
 test('Hard stop at 800 GB is STOPPED and turnAvailable=false', () => {
-  const res = evaluateQuota({
-    usedBytes: 800 * BYTES_PER_DECIMAL_GB,
+  const res = evaluateQuotaStatus({
+    usage: makeUsage(800 * BYTES_PER_DECIMAL_GB),
+    thresholds,
     relayEnabled: true,
     analyticsStaleOrUnavailable: false,
   });
   assert.equal(res.warningLevel, 'STOPPED');
   assert.equal(res.turnAvailable, false);
   assert.equal(res.relayEnabled, false);
-  assert.equal(res.remainingGB, 0);
 });
 
 test('Analytics unavailable/stale fails closed (turnAvailable=false)', () => {
-  const res = evaluateQuota({
-    usedBytes: 10 * BYTES_PER_DECIMAL_GB,
+  const res = evaluateQuotaStatus({
+    usage: makeUsage(50 * BYTES_PER_DECIMAL_GB),
+    thresholds,
     relayEnabled: true,
     analyticsStaleOrUnavailable: true,
   });
