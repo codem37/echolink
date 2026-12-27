@@ -81,8 +81,14 @@ service cloud.firestore {
         && inviteAfter().used == true
         && inviteAfter().usedByUid == request.auth.uid
         && inviteAfter().pairId == pairId
-        && !exists(/databases/$(database)/documents/userActivePairs/$(request.resource.data.transmitterUid))
-        && !exists(/databases/$(database)/documents/userActivePairs/$(request.resource.data.listenerUid))
+        && (
+          !exists(/databases/$(database)/documents/userActivePairs/$(request.resource.data.transmitterUid))
+          || get(/databases/$(database)/documents/pairs/$(get(/databases/$(database)/documents/userActivePairs/$(request.resource.data.transmitterUid)).data.pairId)).data.status != 'active'
+        )
+        && (
+          !exists(/databases/$(database)/documents/userActivePairs/$(request.resource.data.listenerUid))
+          || get(/databases/$(database)/documents/pairs/$(get(/databases/$(database)/documents/userActivePairs/$(request.resource.data.listenerUid)).data.pairId)).data.status != 'active'
+        )
         && getAfter(/databases/$(database)/documents/userActivePairs/$(request.resource.data.transmitterUid)).data.pairId == pairId
         && getAfter(/databases/$(database)/documents/userActivePairs/$(request.resource.data.listenerUid)).data.pairId == pairId
         && (
@@ -299,12 +305,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && request.auth.uid == uid;
       allow list: if false;
 
-      allow create: if isSignedIn()
+      allow create, update: if isSignedIn()
         && request.resource.data.pairId is string
         && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.status == 'active'
-        && uid in getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.memberUids;
-
-      allow update: if false;
+        && uid in getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.memberUids
+        && (
+          !exists(/databases/$(database)/documents/userActivePairs/$(uid))
+          || get(/databases/$(database)/documents/pairs/$(resource.data.pairId)).data.status != 'active'
+        );
 
       allow delete: if isSignedIn()
         && (

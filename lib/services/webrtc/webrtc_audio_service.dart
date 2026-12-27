@@ -143,6 +143,7 @@ class WebRtcAudioService {
     required String transmitterUid,
     bool forceRelay = false,
     bool includeVideo = false,
+    String? callId,
   }) async {
     final db = _db;
     if (db == null) {
@@ -171,6 +172,7 @@ class WebRtcAudioService {
 
     final sessionRef = db.collection('sessions').doc(pair.pairId);
     final sessionNonce = _generateNonce();
+    int iceGeneration = 1;
     final now = DateTime.now();
     const heartbeatTtl = Duration(minutes: 3);
     final expiresAt = now.add(heartbeatTtl);
@@ -222,6 +224,7 @@ class WebRtcAudioService {
       if (candidate.candidate == null) return;
       sessionRef.collection('transmitterIce').add(<String, dynamic>{
         'sessionNonce': sessionNonce,
+        'iceGeneration': iceGeneration,
         'candidate': candidate.candidate,
         'sdpMid': candidate.sdpMid,
         'sdpMLineIndex': candidate.sdpMLineIndex,
@@ -246,6 +249,8 @@ class WebRtcAudioService {
       'sessionId': pair.pairId,
       'pairId': pair.pairId,
       'sessionNonce': sessionNonce,
+      'iceGeneration': iceGeneration,
+      if (callId != null) 'callId': callId,
       'memberUids': pair.memberUids,
       'transmitterUid': pair.transmitterUid,
       'listenerUid': pair.listenerUid,
@@ -289,6 +294,7 @@ class WebRtcAudioService {
         );
         // Send a fresh offer so a rejoining listener does not answer an already-stable connection.
         try {
+          iceGeneration++;
           final freshOffer = await pc.createOffer(<String, dynamic>{
             'iceRestart': true,
             'offerToReceiveAudio': true,
@@ -297,12 +303,14 @@ class WebRtcAudioService {
           await pc.setLocalDescription(freshOffer);
           lastAnswerSdp = null;
           _remoteDescriptionSet = false;
+          _pendingRemoteCandidates.clear();
           await sessionRef.update(<String, dynamic>{
             'offer': <String, dynamic>{
               'sdp': freshOffer.sdp,
               'type': freshOffer.type,
             },
             'answer': null,
+            'iceGeneration': iceGeneration,
             'lastUpdatedAt': FieldValue.serverTimestamp(),
           });
         } catch (_) {}
@@ -332,23 +340,30 @@ class WebRtcAudioService {
       if (renegotiateNonce != null && renegotiateNonce != lastRenegotiateNonce) {
         lastRenegotiateNonce = renegotiateNonce;
         try {
+          iceGeneration++;
           final nextOffer = await pc.createOffer(<String, dynamic>{
+            'iceRestart': true,
             'offerToReceiveAudio': true,
-            'offerToReceiveVideo': false,
+            'offerToReceiveVideo': includeVideo,
           });
           await pc.setLocalDescription(nextOffer);
+          lastAnswerSdp = null;
+          _remoteDescriptionSet = false;
+          _pendingRemoteCandidates.clear();
           await sessionRef.update(<String, dynamic>{
             'offer': <String, dynamic>{
               'sdp': nextOffer.sdp,
               'type': nextOffer.type,
             },
+            'answer': null,
+            'iceGeneration': iceGeneration,
             'lastUpdatedAt': FieldValue.serverTimestamp(),
           });
         } catch (_) {}
       }
     });
 
-    // Listen for Person B's ICE candidates matching this sessionNonce.
+    // Listen for Person B's ICE candidates matching this sessionNonce and iceGeneration.
     _iceSub = sessionRef
         .collection('listenerIce')
         .snapshots()
@@ -357,6 +372,8 @@ class WebRtcAudioService {
         if (change.type != DocumentChangeType.added) continue;
         final d = change.doc.data();
         if (d == null || d['sessionNonce'] != sessionNonce) continue;
+        final candidateGen = (d['iceGeneration'] as int?) ?? 1;
+        if (candidateGen < iceGeneration) continue;
         final candidate = RTCIceCandidate(
           d['candidate'] as String?,
           d['sdpMid'] as String?,
@@ -427,12 +444,48 @@ class WebRtcAudioService {
     if (data == null) {
       throw StateError('Live session no longer exists.');
     }
-    final sessionNonce = data['sessionNonce'] as String? ?? '';
-    final offerMap = data['offer'] as Map<String, dynamic>?;
-    final initialOfferSdp = offerMap?['sdp'] as String?;
+    var activeData = data;
+    final sessionNonce = activeData['sessionNonce'] as String? ?? '';
+    var offerMap = activeData['offer'] as Map<String, dynamic>?;
+    var initialOfferSdp = offerMap?['sdp'] as String?;
     if (offerMap == null || initialOfferSdp == null) {
       throw StateError('Person A has not published an audio offer yet.');
     }
+
+    // If a previous listener was killed without disconnecting (answer/listenerConnected still set),
+    // request a fresh iceRestart offer so we don't answer an already-stable connection or reuse old ICE.
+    if (activeData['answer'] != null ||
+        (activeData['listenerConnected'] as bool? ?? false)) {
+      final prevGen = (activeData['iceGeneration'] as int?) ?? 1;
+      await sessionRef.update(<String, dynamic>{
+        'renegotiateNonce': _generateNonce(),
+        'answer': null,
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      });
+      try {
+        final refreshedSnap = await sessionRef
+            .snapshots()
+            .firstWhere((s) {
+              final d = s.data();
+              if (d == null || d['sessionNonce'] != sessionNonce) return true;
+              final nextGen = (d['iceGeneration'] as int?) ?? 1;
+              final nextOffer = d['offer'] as Map<String, dynamic>?;
+              return nextGen > prevGen && nextOffer?['sdp'] != null;
+            })
+            .timeout(const Duration(seconds: 10));
+        final refreshed = refreshedSnap.data();
+        if (refreshed != null && refreshed['sessionNonce'] == sessionNonce) {
+          activeData = refreshed;
+          offerMap = activeData['offer'] as Map<String, dynamic>?;
+          initialOfferSdp = offerMap?['sdp'] as String?;
+        }
+      } catch (_) {}
+    }
+
+    if (offerMap == null || initialOfferSdp == null) {
+      throw StateError('Person A has not published an audio offer yet.');
+    }
+    int iceGeneration = (activeData['iceGeneration'] as int?) ?? 1;
 
     final pc = await createPeerConnection(iceConfig);
     _peerConnection = pc;
@@ -488,6 +541,7 @@ class WebRtcAudioService {
       );
       sessionRef.collection('listenerIce').add(<String, dynamic>{
         'sessionNonce': sessionNonce,
+        'iceGeneration': iceGeneration,
         'candidate': candidate.candidate,
         'sdpMid': candidate.sdpMid,
         'sdpMLineIndex': candidate.sdpMLineIndex,
@@ -555,6 +609,8 @@ class WebRtcAudioService {
         if (change.type != DocumentChangeType.added) continue;
         final d = change.doc.data();
         if (d == null || d['sessionNonce'] != sessionNonce) continue;
+        final candidateGen = (d['iceGeneration'] as int?) ?? 1;
+        if (candidateGen < iceGeneration) continue;
         final candidate = RTCIceCandidate(
           d['candidate'] as String?,
           d['sdpMid'] as String?,
@@ -577,6 +633,10 @@ class WebRtcAudioService {
         return;
       }
 
+      final nextGen = updated['iceGeneration'] as int?;
+      if (nextGen != null && nextGen > iceGeneration) {
+        iceGeneration = nextGen;
+      }
       final nextOffer = updated['offer'] as Map<String, dynamic>?;
       final nextSdp = nextOffer?['sdp'] as String?;
       if (nextOffer != null &&
@@ -1137,6 +1197,7 @@ class WebRtcAudioService {
       listenerUid: data['listenerUid'] as String? ?? '',
       status: status,
       sessionNonce: data['sessionNonce'] as String? ?? '',
+      callId: data['callId'] as String?,
       createdAt:
           (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       expiresAt:

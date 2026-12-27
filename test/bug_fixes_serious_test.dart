@@ -85,6 +85,7 @@ class _FakeWebRtcService extends WebRtcAudioService {
     required String transmitterUid,
     bool forceRelay = false,
     bool includeVideo = false,
+    String? callId,
   }) async {
     startTransmitterCalls++;
     return pair.pairId;
@@ -285,7 +286,7 @@ void main() {
     await ctrl.startVoiceCall();
     await _pump();
 
-    // Emit a stale session created 2 minutes BEFORE the call
+    // Emit a session from a different/prior call (or no callId) even with a newer timestamp
     webrtc.emitSession(
       LiveAudioSession(
         sessionId: 'pair-1',
@@ -293,7 +294,8 @@ void main() {
         transmitterUid: 'uid-a',
         listenerUid: 'uid-b',
         status: SessionStatus.sharing,
-        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+        callId: 'other-call-id',
+        createdAt: DateTime.now().add(const Duration(minutes: 2)),
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
       ),
     );
@@ -577,6 +579,25 @@ void main() {
       ),
       throwsA(isA<StateError>()),
     );
+
+    // Stale ringing call from a killed app (> 90s old) must not block new calls
+    final oldTs = DateTime.now().subtract(const Duration(minutes: 2));
+    await fs
+        .collection('pairs')
+        .doc('pair-1')
+        .collection('calls')
+        .doc('current')
+        .update(<String, dynamic>{
+      'createdAt': oldTs,
+      'updatedAt': oldTs,
+    });
+    final replacement = await calls.startCall(
+      pairId: 'pair-1',
+      callerUid: 'uid-b',
+      calleeUid: 'uid-a',
+      callType: EchoCallType.video,
+    );
+    expect(replacement.callType, EchoCallType.video);
   });
 }
 

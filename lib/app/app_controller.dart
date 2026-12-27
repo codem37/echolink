@@ -464,6 +464,7 @@ class AppController extends ChangeNotifier {
                           transmitterUid: nextUser.uid,
                           forceRelay: _forceRelayMode,
                           includeVideo: call.callType == EchoCallType.video,
+                          callId: call.callId,
                         );
                         _isSharing = true;
                         notifyListeners();
@@ -1411,7 +1412,7 @@ class AppController extends ChangeNotifier {
             pair: pair,
             uid: u.uid,
             includeVideo: isVideo,
-            callCreatedAt: created.createdAt,
+            callId: created.callId,
           );
         }
       } catch (_) {
@@ -1426,7 +1427,7 @@ class AppController extends ChangeNotifier {
     required PairConnection pair,
     required String uid,
     required bool includeVideo,
-    DateTime? callCreatedAt,
+    required String callId,
   }) {
     _offerWaitSub?.cancel();
     _offerWaitSub = _webRtcService.watchPairSession(pair.pairId).listen((session) async {
@@ -1436,9 +1437,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (session != null && session.isActive) {
-        if (callCreatedAt != null &&
-            session.createdAt
-                .isBefore(callCreatedAt.subtract(const Duration(seconds: 5)))) {
+        if (session.callId != callId) {
           return;
         }
         await _offerWaitSub?.cancel();
@@ -1512,11 +1511,14 @@ class AppController extends ChangeNotifier {
             transmitterUid: u.uid,
             forceRelay: _forceRelayMode,
             includeVideo: isVideo,
+            callId: call.callId,
           );
           _isSharing = true;
         } else {
           final session = _activeSession;
-          if (session != null && session.isActive) {
+          if (session != null &&
+              session.isActive &&
+              session.callId == call.callId) {
             await _webRtcService.joinAsListener(
               session: session,
               listenerUid: u.uid,
@@ -1531,7 +1533,7 @@ class AppController extends ChangeNotifier {
               pair: pair,
               uid: u.uid,
               includeVideo: isVideo,
-              callCreatedAt: call.createdAt,
+              callId: call.callId,
             );
           }
         }
@@ -1707,6 +1709,14 @@ class AppController extends ChangeNotifier {
     _callDurationTimer?.cancel();
     _callDurationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _callDuration += const Duration(seconds: 1);
+      if (_callDuration.inSeconds % 60 == 0 && _callState.isActive) {
+        final pairId = _activePair?.pairId;
+        if (pairId != null) {
+          unawaited(_callSignalingService
+              .updateCallState(pairId: pairId, callState: _callState)
+              .catchError((_) {}));
+        }
+      }
       notifyListeners();
     });
   }

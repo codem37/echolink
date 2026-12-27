@@ -143,6 +143,7 @@ class LiveAudioSession {
     required this.createdAt,
     required this.expiresAt,
     this.sessionNonce = '',
+    this.callId,
     this.listenerConnected = false,
     this.stopReason,
     this.lastUpdatedAt,
@@ -156,6 +157,7 @@ class LiveAudioSession {
   final DateTime createdAt;
   final DateTime expiresAt;
   final String sessionNonce;
+  final String? callId;
   final bool listenerConnected;
   final String? stopReason;
   final DateTime? lastUpdatedAt;

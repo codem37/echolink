@@ -60,6 +60,7 @@ class EchoLinkLocationService : Service() {
         const val KEY_TRANSMITTER_UID = "transmitter_user_id"
         const val KEY_WORKER_BASE_URL = "worker_base_url"
         const val KEY_ID_TOKEN = "id_token"
+        const val KEY_SESSION_STARTED_AT = "session_started_at"
         const val KEY_LAST_UPLOADED_AT = "last_uploaded_at"
         const val KEY_LAST_RECORD_JSON = "last_record_json"
 
@@ -229,6 +230,7 @@ class EchoLinkLocationService : Service() {
                     .putString(KEY_TRANSMITTER_UID, transmitterUid)
                     .putString(KEY_WORKER_BASE_URL, workerBaseUrl)
                     .putString(KEY_ID_TOKEN, idToken)
+                    .putString(KEY_SESSION_STARTED_AT, formatIsoUtc(System.currentTimeMillis()))
                     .apply()
 
                 if (!promoteToForeground()) {
@@ -548,8 +550,12 @@ class EchoLinkLocationService : Service() {
                     )
                 }
 
+                val sessionStartedAt = prefs.getString(KEY_SESSION_STARTED_AT, "") ?: ""
                 val payload = JSONObject().apply {
                     put("pairId", pairId)
+                    if (sessionStartedAt.isNotEmpty()) {
+                        put("sessionStartedAt", sessionStartedAt)
+                    }
                     put("records", recordsArray)
                 }.toString()
 
@@ -563,10 +569,16 @@ class EchoLinkLocationService : Service() {
                     }
                 }
                 if (!uploadResult.ok) {
-                    if (uploadResult.code == 403) {
-                        Log.w(TAG, "Batch upload received HTTP 403 (unpaired/unauthorized); stopping location sharing.")
+                    if (uploadResult.code == 403 || uploadResult.code == 410) {
+                        if (uploadResult.code == 410) {
+                            Log.w(TAG, "Batch upload received HTTP 410 (history deleted by listener); clearing queue and stopping.")
+                            helper.deletePairRecords(pairId)
+                            lastError = "Location sharing stopped: partner deleted history."
+                        } else {
+                            Log.w(TAG, "Batch upload received HTTP 403 (unpaired/unauthorized); stopping location sharing.")
+                            lastError = "Location sharing stopped: pair is no longer active."
+                        }
                         prefs.edit().putBoolean(KEY_IS_SHARING, false).apply()
-                        lastError = "Location sharing stopped: pair is no longer active."
                         isServiceRunning = false
                         stopLocationUpdates()
                         unregisterNetworkMonitor()
@@ -873,6 +885,13 @@ class EchoLinkLocationService : Service() {
             writableDatabase.execSQL(
                 "DELETE FROM location_queue WHERE id IN ($placeholders) OR sync_status = 'synced'",
                 ids.toTypedArray()
+            )
+        }
+
+        fun deletePairRecords(pairId: String) {
+            writableDatabase.execSQL(
+                "DELETE FROM location_queue WHERE pair_id = ?",
+                arrayOf(pairId)
             )
         }
 

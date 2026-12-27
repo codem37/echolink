@@ -205,3 +205,141 @@ test('prunePingMaps removes expired pingClaims and pingLastMs entries (> 5 minut
   assert.equal('old_uid' in last, false);
   assert.equal('fresh_uid' in last, true);
 });
+
+test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 410 HISTORY_DELETED', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    let deletedAt = null;
+    const inserted = [];
+    const fakeDb = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) {
+            this._args = args;
+            return this;
+          },
+          async run() {
+            if (sql.includes('INSERT OR REPLACE INTO location_control')) {
+              deletedAt = this._args[1];
+            }
+            if (sql.includes('INSERT OR IGNORE INTO location_history')) {
+              inserted.push(this._args[0]);
+            }
+            return { meta: { rows_written: 1 } };
+          },
+          async first() {
+            if (sql.includes('FROM location_control')) {
+              return deletedAt ? { deleted_at: deletedAt } : null;
+            }
+            return null;
+          },
+          async all() {
+            return { results: [], meta: { rows_read: 0 } };
+          },
+        };
+      },
+      async batch(stmts) {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        return out;
+      },
+    };
+
+    const pairDoc = {
+      fields: {
+        status: { stringValue: 'active' },
+        transmitterUid: { stringValue: 'u_a' },
+        listenerUid: { stringValue: 'u_b' },
+        memberUids: { arrayValue: { values: [{ stringValue: 'u_a' }, { stringValue: 'u_b' }] } },
+      },
+    };
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/pairs/pair_1')) {
+        return new Response(JSON.stringify(pairDoc), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    const env = {
+      LOCATION_DB: fakeDb,
+      FIREBASE_PROJECT_ID: 'echolink-test',
+    };
+
+    // Listener deletes history
+    const delRes = await handleLocationRoute({
+      request: new Request('https://worker.test/location/history?pairId=pair_1', {
+        method: 'DELETE',
+      }),
+      env,
+      uid: 'u_b',
+      idToken: 'tok_b',
+      corsHeaders: {},
+    });
+    assert.equal(delRes.status, 200);
+    assert.ok(deletedAt);
+
+    // Swiped-away Android service from before delete tries to upload queued/new points -> 410
+    const beforeDeleteIso = new Date(Date.parse(deletedAt) - 5000).toISOString();
+    const afterDeleteIso = new Date(Date.parse(deletedAt) + 5000).toISOString();
+    const staleUpload = await handleLocationRoute({
+      request: new Request('https://worker.test/location/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          pairId: 'pair_1',
+          sessionStartedAt: beforeDeleteIso,
+          records: [
+            {
+              id: 'pt_1',
+              latitude: 12.9716,
+              longitude: 77.5946,
+              accuracy: 5,
+              recordedAt: afterDeleteIso,
+            },
+          ],
+        }),
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok_a',
+      corsHeaders: {},
+    });
+    assert.equal(staleUpload.status, 410);
+    assert.equal(inserted.length, 0);
+
+    // New explicit Share Location session after delete -> 200
+    const freshUpload = await handleLocationRoute({
+      request: new Request('https://worker.test/location/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          pairId: 'pair_1',
+          sessionStartedAt: afterDeleteIso,
+          records: [
+            {
+              id: 'pt_old',
+              latitude: 12.9716,
+              longitude: 77.5946,
+              accuracy: 5,
+              recordedAt: beforeDeleteIso,
+            },
+            {
+              id: 'pt_new',
+              latitude: 12.9716,
+              longitude: 77.5946,
+              accuracy: 5,
+              recordedAt: afterDeleteIso,
+            },
+          ],
+        }),
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok_a',
+      corsHeaders: {},
+    });
+    assert.equal(freshUpload.status, 200);
+    assert.deepEqual(inserted, ['pt_new']);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

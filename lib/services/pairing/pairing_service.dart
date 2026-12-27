@@ -121,7 +121,7 @@ class FirestorePairingService implements PairingService {
     final inviteRef = _db.collection('pairInvites').doc(normalized);
     final pairRef = _db.collection('pairs').doc();
 
-    // Verify accepter is not already paired.
+    // Verify accepter (and creator for legacy pairs without userActivePairs) are not already paired.
     final existing = await _db
         .collection('pairs')
         .where('memberUids', arrayContains: accepter.uid)
@@ -130,6 +130,19 @@ class FirestorePairingService implements PairingService {
       throw StateError(
         'Your account is already paired. Unpair first before accepting a new invitation.',
       );
+    }
+    final preInvite = await inviteRef.get();
+    final preCreatorUid = preInvite.data()?['creatorUid'] as String?;
+    if (preCreatorUid != null && preCreatorUid.isNotEmpty) {
+      final creatorExisting = await _db
+          .collection('pairs')
+          .where('memberUids', arrayContains: preCreatorUid)
+          .get();
+      if (creatorExisting.docs.any((d) => d.data()['status'] == 'active')) {
+        throw StateError(
+          'The invitation creator is already paired with someone else.',
+        );
+      }
     }
 
     return _db.runTransaction<PairConnection>((tx) async {
@@ -167,15 +180,27 @@ class FirestorePairingService implements PairingService {
           _db.collection('userActivePairs').doc(accepter.uid);
       final creatorLock = await tx.get(creatorLockRef);
       if (creatorLock.exists) {
-        throw StateError(
-          'The invitation creator is already paired with someone else.',
-        );
+        final lockPairId = creatorLock.data()?['pairId'] as String?;
+        if (lockPairId != null && lockPairId.isNotEmpty) {
+          final lockPair = await tx.get(_db.collection('pairs').doc(lockPairId));
+          if (lockPair.data()?['status'] == 'active') {
+            throw StateError(
+              'The invitation creator is already paired with someone else.',
+            );
+          }
+        }
       }
       final accepterLock = await tx.get(accepterLockRef);
       if (accepterLock.exists) {
-        throw StateError(
-          'Your account is already paired. Unpair first before accepting a new invitation.',
-        );
+        final lockPairId = accepterLock.data()?['pairId'] as String?;
+        if (lockPairId != null && lockPairId.isNotEmpty) {
+          final lockPair = await tx.get(_db.collection('pairs').doc(lockPairId));
+          if (lockPair.data()?['status'] == 'active') {
+            throw StateError(
+              'Your account is already paired. Unpair first before accepting a new invitation.',
+            );
+          }
+        }
       }
 
       tx.update(inviteRef, {

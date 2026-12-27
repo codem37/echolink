@@ -75,6 +75,7 @@ class _FailingWebRtcService extends WebRtcAudioService {
     required String transmitterUid,
     bool forceRelay = false,
     bool includeVideo = false,
+    String? callId,
   }) async {
     throw StateError('Simulated WebRTC start failure');
   }

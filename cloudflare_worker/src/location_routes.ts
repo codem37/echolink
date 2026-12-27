@@ -19,6 +19,7 @@ import {
   deletePairLocationData,
   getAccountD1QuotaSnapshot,
   getCurrentAndRecentHistory,
+  getPairDeletedAt,
   insertLocationHistoryBatch,
   isValidCoordinate,
   type D1QuotaConfig,
@@ -149,6 +150,26 @@ export async function handleLocationRoute(params: {
       return json({ error: 'Invalid GPS coordinate payload.' }, 400);
     }
 
+    const deletedAt = await getPairDeletedAt(env.LOCATION_DB, pairId);
+    const sessionStartedAt =
+      typeof bodyData.sessionStartedAt === 'string'
+        ? bodyData.sessionStartedAt
+        : null;
+    if (
+      deletedAt &&
+      ((sessionStartedAt && sessionStartedAt <= deletedAt) ||
+        point.recordedAt <= deletedAt)
+    ) {
+      return json(
+        {
+          error: 'Location history was deleted by listener.',
+          code: 'HISTORY_DELETED',
+          deletedAt,
+        },
+        410,
+      );
+    }
+
     const quota = await getAccountD1QuotaSnapshot({
       accountId: env.CLOUDFLARE_ACCOUNT_ID,
       analyticsToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN,
@@ -207,6 +228,29 @@ export async function handleLocationRoute(params: {
       return json({ error: 'No valid GPS coordinates in batch.' }, 400);
     }
 
+    const deletedAt = await getPairDeletedAt(env.LOCATION_DB, pairId);
+    const sessionStartedAt =
+      typeof bodyData.sessionStartedAt === 'string'
+        ? bodyData.sessionStartedAt
+        : null;
+    const filteredPoints = deletedAt
+      ? validPoints.filter((p) => p.recordedAt > deletedAt)
+      : validPoints;
+    if (
+      deletedAt &&
+      ((sessionStartedAt && sessionStartedAt <= deletedAt) ||
+        filteredPoints.length === 0)
+    ) {
+      return json(
+        {
+          error: 'Location history was deleted by listener.',
+          code: 'HISTORY_DELETED',
+          deletedAt,
+        },
+        410,
+      );
+    }
+
     const quota = await getAccountD1QuotaSnapshot({
       accountId: env.CLOUDFLARE_ACCOUNT_ID,
       analyticsToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN,
@@ -225,7 +269,7 @@ export async function handleLocationRoute(params: {
       );
     }
 
-    const result = await insertLocationHistoryBatch(env.LOCATION_DB, validPoints);
+    const result = await insertLocationHistoryBatch(env.LOCATION_DB, filteredPoints);
     return json({ ok: true, ...result, quota });
   }
 

@@ -594,6 +594,21 @@ test('Normal pairing transaction with valid unused invite succeeds and mismatche
 });
 
 test('Accepting an invite fails if its creator already has an active pair', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'pairs', 'pair_existing'), {
+      pairId: 'pair_existing',
+      memberUids: ['uid_c', 'uid_x'],
+      transmitterUid: 'uid_c',
+      listenerUid: 'uid_x',
+      status: 'active',
+      inviteCode: 'OLD12345',
+    });
+    await setDoc(doc(db, 'userActivePairs', 'uid_c'), {
+      pairId: 'pair_existing',
+    });
+  });
+
   const dbC = testEnv.authenticatedContext('uid_c').firestore();
   const dbE = testEnv.authenticatedContext('uid_e').firestore();
 
@@ -608,13 +623,6 @@ test('Accepting an invite fails if its creator already has an active pair', asyn
       expiresAt: Timestamp.fromDate(new Date(Date.now() + 600_000)),
     }),
   );
-
-  // uid_c already has userActivePairs/uid_c from the previous test (or seed one)
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), 'userActivePairs', 'uid_c'), {
-      pairId: 'pair_existing',
-    });
-  });
 
   await assertFails(
     runTransaction(dbE, async (tx) => {
@@ -633,6 +641,62 @@ test('Accepting an invite fails if its creator already has an active pair', asyn
       });
       tx.set(doc(dbE, 'userActivePairs', 'uid_c'), { pairId: 'pair_second' });
       tx.set(doc(dbE, 'userActivePairs', 'uid_e'), { pairId: 'pair_second' });
+    }),
+  );
+});
+
+test('Stale userActivePairs lock pointing to a revoked pair can be overwritten', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'pairs', 'pair_revoked_old'), {
+      pairId: 'pair_revoked_old',
+      memberUids: ['uid_f', 'uid_x'],
+      transmitterUid: 'uid_f',
+      listenerUid: 'uid_x',
+      status: 'revoked',
+      inviteCode: 'REV12345',
+    });
+    await setDoc(doc(db, 'userActivePairs', 'uid_f'), {
+      pairId: 'pair_revoked_old',
+    });
+  });
+
+  const dbF = testEnv.authenticatedContext('uid_f').firestore();
+  const dbG = testEnv.authenticatedContext('uid_g').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbF, 'pairInvites', 'STALE123'), {
+      inviteCode: 'STALE123',
+      creatorUid: 'uid_f',
+      creatorRole: 'transmitter',
+      used: false,
+      usedByUid: null,
+      pairId: null,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + 600_000)),
+    }),
+  );
+
+  await assertSucceeds(
+    runTransaction(dbG, async (tx) => {
+      tx.update(doc(dbG, 'pairInvites', 'STALE123'), {
+        used: true,
+        usedByUid: 'uid_g',
+        pairId: 'pair_fresh_after_stale',
+      });
+      tx.set(doc(dbG, 'pairs', 'pair_fresh_after_stale'), {
+        pairId: 'pair_fresh_after_stale',
+        memberUids: ['uid_f', 'uid_g'],
+        transmitterUid: 'uid_f',
+        listenerUid: 'uid_g',
+        status: 'active',
+        inviteCode: 'STALE123',
+      });
+      tx.set(doc(dbG, 'userActivePairs', 'uid_f'), {
+        pairId: 'pair_fresh_after_stale',
+      });
+      tx.set(doc(dbG, 'userActivePairs', 'uid_g'), {
+        pairId: 'pair_fresh_after_stale',
+      });
     }),
   );
 });

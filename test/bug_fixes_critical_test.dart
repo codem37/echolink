@@ -75,6 +75,7 @@ class _FakeWebRtcService extends WebRtcAudioService {
     required String transmitterUid,
     bool forceRelay = false,
     bool includeVideo = false,
+    String? callId,
   }) async {
     return pair.pairId;
   }

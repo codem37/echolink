@@ -80,7 +80,20 @@ class FirestoreCallSignalingService implements CallSignalingService {
           orElse: () => EchoCallState.idle,
         );
         if (state.isActive) {
-          throw StateError('A call is already in progress.');
+          final updatedAt =
+              (existing.data()!['updatedAt'] as Timestamp?)?.toDate() ??
+                  (existing.data()!['createdAt'] as Timestamp?)?.toDate();
+          final maxStale = (state == EchoCallState.ringing ||
+                  state == EchoCallState.outgoing ||
+                  state == EchoCallState.incoming ||
+                  state == EchoCallState.connecting)
+              ? const Duration(seconds: 90)
+              : const Duration(minutes: 3);
+          final isStale =
+              updatedAt != null && now.difference(updatedAt) > maxStale;
+          if (!isStale) {
+            throw StateError('A call is already in progress.');
+          }
         }
       }
       tx.set(docRef, <String, dynamic>{
