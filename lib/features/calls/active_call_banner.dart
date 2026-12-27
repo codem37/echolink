@@ -45,6 +45,7 @@ class ActiveCallBanner extends StatelessWidget {
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13,
+                    color: AppColors.onWell,
                   ),
                 ),
                 Text(
@@ -53,7 +54,7 @@ class ActiveCallBanner extends StatelessWidget {
                       : controller.callState.label,
                   style: AppColors.monoStyle(
                     fontSize: 12,
-                    color: AppColors.textSecondary,
+                    color: AppColors.metalMid,
                   ),
                 ),
               ],
@@ -67,7 +68,10 @@ class ActiveCallBanner extends StatelessWidget {
           const SizedBox(width: 6),
           IconButton(
             tooltip: 'End Call',
-            icon: const Icon(Icons.call_end_rounded, color: AppColors.danger),
+            icon: const Icon(
+              Icons.call_end_rounded,
+              color: AppColors.dangerOnWell,
+            ),
             onPressed: controller.endActiveCall,
           ),
         ],

@@ -72,6 +72,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 TextFormField(
                   controller: _nameController,
                   textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: const InputDecoration(
                     labelText: 'Display name',
                     prefixIcon: Icon(Icons.person_outline),
@@ -88,6 +90,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: const InputDecoration(
                     labelText: 'Email address',
                     prefixIcon: Icon(Icons.email_outlined),
@@ -103,6 +107,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 TextFormField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: InputDecoration(
                     labelText: 'Password (min 6 characters)',
                     prefixIcon: const Icon(Icons.lock_outline),
@@ -126,12 +132,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 if (controller.errorMessage != null) ...[
                   const SizedBox(height: 14),
                   TactilePanel(
-                    borderColor: AppColors.danger,
+                    borderColor: AppColors.dangerInk,
                     padding: const EdgeInsets.all(14),
                     child: Text(
                       controller.errorMessage!,
                       style: const TextStyle(
-                        color: AppColors.danger,
+                        color: AppColors.dangerInk,
                         fontSize: 13,
                       ),
                     ),
@@ -143,15 +149,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   onPressed: controller.isBusy ? null : _submit,
                   child: Center(
                     child: controller.isBusy
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: AppColors.background,
-                          ),
-                        )
-                      : const Text('Create Account'),
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.accent,
+                            ),
+                          )
+                        : const Text('Create Account'),
                   ),
                 ),
                 const SizedBox(height: 16),

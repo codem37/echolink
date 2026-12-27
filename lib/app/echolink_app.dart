@@ -8,7 +8,6 @@ import '../features/calls/voice_call_screen.dart';
 import '../features/login/welcome_screen.dart';
 import '../features/pairing/pairing_invitation_screen.dart';
 import '../features/workspace/voice_workspace_screen.dart';
-import '../models/pairing_models.dart';
 import '../models/session_models.dart';
 import 'app_controller.dart';
 
@@ -27,7 +26,7 @@ class EchoLinkApp extends StatelessWidget {
       child: MaterialApp(
         title: 'EchoLink',
         debugShowCheckedModeBanner: false,
-        theme: AppTheme.darkTheme,
+        theme: AppTheme.theme,
         builder: (context, child) {
           final appCtrl = context.watch<AppController>();
           final showCallOverlay = appCtrl.user != null &&
@@ -70,10 +69,7 @@ class _AuthAndPairingGate extends StatelessWidget {
       return const PairingInvitationScreen();
     }
 
-    return VoiceWorkspaceScreen(
-      initialMode: controller.currentRole == PairRole.transmitter
-          ? VoiceWorkspaceMode.speak
-          : VoiceWorkspaceMode.listen,
-    );
+    // The workspace derives Speak/Listen from the paired user's role.
+    return const VoiceWorkspaceScreen();
   }
 }

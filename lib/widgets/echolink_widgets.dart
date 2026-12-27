@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_theme.dart';
 import 'tactile/tactile.dart';
 
-/// Animated emerald-green audio waveform bars for active transmit/receive states.
+/// Animated signal waveform bars for active transmit/receive states.
 class AudioWaveformVisualizer extends StatefulWidget {
   const AudioWaveformVisualizer({
     super.key,
@@ -83,15 +83,15 @@ class _AudioWaveformVisualizerState extends State<AudioWaveformVisualizer>
               final phase = (_controller.value * 2 * math.pi) + (index * 0.45);
               final factor = widget.active
                   ? (0.28 + 0.72 * ((math.sin(phase) + 1) / 2))
-                  : 0.16;
+                  : 0.14;
               return Container(
-                width: 4,
+                width: 3.5,
                 height: widget.height * factor,
                 margin: const EdgeInsets.symmetric(horizontal: 2.2),
                 decoration: BoxDecoration(
                   color: widget.active
                       ? widget.color
-                      : AppColors.textMuted.withValues(alpha: 0.35),
+                      : AppColors.textMuted.withValues(alpha: 0.4),
                   borderRadius: BorderRadius.circular(99),
                 ),
               );
@@ -135,12 +135,13 @@ class LocalPreviewBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TactilePanel(
-      elevated: true,
-      borderRadius: 14,
+      color: AppColors.partner.withValues(alpha: 0.08),
+      borderColor: AppColors.partner.withValues(alpha: 0.3),
+      borderRadius: 12,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: const Row(
         children: [
-          Icon(Icons.info_outline, color: AppColors.accent, size: 18),
+          Icon(Icons.info_outline, color: AppColors.partner, size: 18),
           SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -153,6 +154,43 @@ class LocalPreviewBanner extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The single dismissible error banner used by every screen.
+class ErrorBanner extends StatelessWidget {
+  const ErrorBanner(this.message, this.onDismiss, {super.key});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: TactilePanel(
+        borderColor: AppColors.dangerInk,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded,
+                size: 18, color: AppColors.dangerInk),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(message,
+                  style: const TextStyle(
+                      fontSize: 13, color: AppColors.dangerInk)),
+            ),
+            IconButton(
+              tooltip: 'Dismiss error',
+              icon: const Icon(Icons.close_rounded,
+                  size: 18, color: AppColors.dangerInk),
+              onPressed: onDismiss,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -5,7 +5,7 @@ import '../models/turn_quota_status.dart';
 import 'echolink_widgets.dart';
 import 'tactile/tactile.dart';
 
-/// In-app monthly TURN relay usage meter displayed on Person A & Person B dashboards.
+/// In-app monthly TURN relay usage meter.
 class TurnUsageCard extends StatelessWidget {
   const TurnUsageCard({
     super.key,
@@ -44,7 +44,7 @@ class TurnUsageCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             StatusPill(
-              label: 'TURN QUOTA METER · STUN ONLY',
+              label: 'TURN QUOTA · STUN ONLY',
               color: AppColors.textSecondary,
               icon: Icons.data_usage_rounded,
             ),
@@ -93,7 +93,7 @@ class TurnUsageCard extends StatelessWidget {
         stateLabel = 'NORMAL';
         break;
       case TurnWarningLevel.orange:
-        stateColor = AppColors.accent;
+        stateColor = AppColors.warning;
         stateLabel = 'WARNING';
         break;
       case TurnWarningLevel.red:
@@ -107,7 +107,7 @@ class TurnUsageCard extends StatelessWidget {
     }
 
     return TactilePanel(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -139,8 +139,9 @@ class TurnUsageCard extends StatelessWidget {
                     Text(
                       '${q.usedGB.toStringAsFixed(2)} GB used',
                       style: AppColors.monoStyle(
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w700,
                         fontSize: 16,
+                        color: AppColors.textPrimary,
                       ),
                     ),
                     Text(
@@ -157,8 +158,8 @@ class TurnUsageCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   child: LinearProgressIndicator(
                     value: q.progressFraction,
-                    minHeight: 8,
-                    backgroundColor: AppColors.surfaceElevated,
+                    minHeight: 7,
+                    backgroundColor: AppColors.border,
                     valueColor: AlwaysStoppedAnimation<Color>(stateColor),
                   ),
                 ),
@@ -166,15 +167,13 @@ class TurnUsageCard extends StatelessWidget {
             ),
           ),
           if (q.reason != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             TactileWell(
-              borderColor: stateColor.withValues(alpha: 0.4),
+              borderColor: stateColor.withValues(alpha: 0.35),
               child: Text(
                 q.reason!,
                 style: TextStyle(
-                  color: q.warningLevel == TurnWarningLevel.orange
-                      ? AppColors.accent
-                      : AppColors.danger,
+                  color: stateColor,
                   fontSize: 12.5,
                   height: 1.4,
                 ),

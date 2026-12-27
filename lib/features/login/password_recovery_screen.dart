@@ -60,6 +60,8 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: const InputDecoration(
                     labelText: 'Email address',
                     prefixIcon: Icon(Icons.email_outlined),
@@ -75,17 +77,17 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                   const SizedBox(height: 14),
                   Text(
                     controller.errorMessage!,
-                    style: const TextStyle(color: AppColors.danger),
+                    style: const TextStyle(color: AppColors.dangerInk),
                   ),
                 ],
                 if (controller.infoMessage != null) ...[
                   const SizedBox(height: 14),
                   TactilePanel(
-                    borderColor: AppColors.accent,
+                    borderColor: AppColors.accentInk,
                     padding: const EdgeInsets.all(14),
                     child: Text(
                       controller.infoMessage!,
-                      style: const TextStyle(color: AppColors.accent),
+                      style: const TextStyle(color: AppColors.accentInk),
                     ),
                   ),
                 ],

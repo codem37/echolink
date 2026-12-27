@@ -8,7 +8,6 @@ import '../../models/pairing_models.dart';
 import '../../widgets/echolink_widgets.dart';
 import '../../widgets/tactile/tactile.dart';
 import '../settings/account_settings_screen.dart';
-import '../settings/privacy_permissions_screen.dart';
 import 'pairing_confirmation_screen.dart';
 
 class PairingInvitationScreen extends StatefulWidget {
@@ -62,17 +61,6 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
       appBar: AppBar(
         title: const Text('Pair Devices'),
         actions: [
-          IconButton(
-            tooltip: 'Privacy & Permissions',
-            icon: const Icon(Icons.shield_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const PrivacyPermissionsScreen(),
-                ),
-              );
-            },
-          ),
           IconButton(
             tooltip: 'Account Settings',
             icon: const Icon(Icons.settings_outlined),
@@ -160,7 +148,7 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                             const Text(
                               'SHARE THIS ONE-TIME CODE',
                               style: TextStyle(
-                                color: AppColors.textSecondary,
+                                color: AppColors.metalMid,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 letterSpacing: 1.1,
@@ -179,7 +167,7 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                             const Text(
                               'Expires in 15 minutes · Single use only',
                               style: TextStyle(
-                                color: AppColors.textMuted,
+                                color: AppColors.metalMid,
                                 fontSize: 12,
                               ),
                             ),
@@ -231,6 +219,8 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                       TextField(
                         controller: _codeController,
                         textCapitalization: TextCapitalization.characters,
+                        style: const TextStyle(color: AppColors.onWell),
+                        cursorColor: AppColors.accent,
                         decoration: const InputDecoration(
                           labelText: '8-character code from partner',
                           hintText: 'e.g. X7K9M2PQ',
@@ -250,7 +240,7 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                 const SizedBox(height: 14),
                 Text(
                   controller.errorMessage!,
-                  style: const TextStyle(color: AppColors.danger),
+                  style: const TextStyle(color: AppColors.dangerInk),
                   textAlign: TextAlign.center,
                 ),
               ],
@@ -265,7 +255,7 @@ class _PairingInvitationScreenState extends State<PairingInvitationScreen> {
                         const Text(
                           'LOCAL PREVIEW SHORTCUT',
                           style: TextStyle(
-                            color: AppColors.accent,
+                            color: AppColors.accentInk,
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 1.1,

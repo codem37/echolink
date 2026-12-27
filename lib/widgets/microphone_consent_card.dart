@@ -6,8 +6,7 @@ import '../core/theme/app_theme.dart';
 import '../models/session_models.dart';
 import 'tactile/tactile.dart';
 
-/// Displays bilateral standing microphone consent, partner availability,
-/// and incoming partner session requests.
+/// Displays bilateral standing microphone consent and partner availability.
 class MicrophoneConsentCard extends StatelessWidget {
   const MicrophoneConsentCard({super.key});
 
@@ -50,7 +49,7 @@ class MicrophoneConsentCard extends StatelessWidget {
                   'Standing Microphone Consent',
                   style: TextStyle(
                     fontSize: 15,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -138,7 +137,7 @@ class MicrophoneConsentCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         color: partnerEnabled
-                            ? AppColors.partner
+                            ? AppColors.accent
                             : AppColors.textSecondary,
                       ),
                     ),

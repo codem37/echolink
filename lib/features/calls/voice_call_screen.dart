@@ -46,9 +46,7 @@ class VoiceCallScreen extends StatelessWidget {
             padding: const EdgeInsets.only(right: 12),
             child: StatusPill(
               label: controller.callState.label.toUpperCase(),
-              color: controller.callState == EchoCallState.connected
-                  ? AppColors.accent
-                  : AppColors.accent,
+              color: AppColors.accent,
             ),
           ),
         ],
@@ -68,52 +66,13 @@ class VoiceCallScreen extends StatelessWidget {
                     Column(
                       children: [
                         if (controller.errorMessage != null) ...[
-                          Card(
-                            color: AppColors.danger.withValues(alpha: 0.14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: const BorderSide(color: AppColors.danger),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 8),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.error_outline_rounded,
-                                    size: 18,
-                                    color: AppColors.danger,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      controller.errorMessage!,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        color: AppColors.danger,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Dismiss error',
-                                    icon: const Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                      color: AppColors.danger,
-                                    ),
-                                    onPressed: controller.clearMessages,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+                          ErrorBanner(controller.errorMessage!, controller.clearMessages),
                           const SizedBox(height: 12),
                         ],
                         const SizedBox(height: 12),
                         CircleAvatar(
                           radius: 52,
-                          backgroundColor:
-                              AppColors.accent.withValues(alpha: 0.16),
+                          backgroundColor: AppColors.surfaceElevated,
                           child: Text(
                             initial,
                             style: const TextStyle(
@@ -146,7 +105,7 @@ class VoiceCallScreen extends StatelessWidget {
                               color: controller.callState ==
                                       EchoCallState.connected
                                   ? AppColors.success
-                                  : AppColors.textSecondary,
+                                  : AppColors.metalMid,
                             ),
                           ),
                         ),
@@ -159,7 +118,7 @@ class VoiceCallScreen extends StatelessWidget {
                             StatusPill(
                               label: micMuted ? 'MIC MUTED' : 'MIC LIVE',
                               color: micMuted
-                                  ? AppColors.danger
+                                  ? AppColors.dangerOnWell
                                   : AppColors.accent,
                               icon: micMuted
                                   ? Icons.mic_off_rounded
@@ -249,7 +208,7 @@ class VoiceCallScreen extends StatelessWidget {
                                               ? Icons.mic_off_rounded
                                               : Icons.mic_rounded,
                                           color: micMuted
-                                              ? AppColors.danger
+                                              ? AppColors.dangerInk
                                               : null,
                                         ),
                                         label: Text(
@@ -266,7 +225,7 @@ class VoiceCallScreen extends StatelessWidget {
                                               ? Icons.volume_off_rounded
                                               : Icons.hearing_rounded,
                                           color: speakerMuted
-                                              ? AppColors.accent
+                                              ? AppColors.accentInk
                                               : null,
                                         ),
                                         label: Text(
@@ -294,7 +253,7 @@ class VoiceCallScreen extends StatelessWidget {
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: AppColors.danger,
-                            foregroundColor: AppColors.background,
+                            foregroundColor: Colors.white,
                           ),
                           onPressed: controller.endActiveCall,
                           icon: const Icon(Icons.call_end_rounded),

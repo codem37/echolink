@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Hardware LED status indicator always paired with a text label (never color alone).
+/// Clean status badge pill with a glowing dot indicator and label.
 class TactileLed extends StatelessWidget {
   const TactileLed({
     super.key,
@@ -10,7 +10,7 @@ class TactileLed extends StatelessWidget {
     required this.active,
     this.color = AppColors.success,
     this.textColor,
-    this.dotSize = 9,
+    this.dotSize = 7,
   });
 
   final String label;
@@ -21,17 +21,21 @@ class TactileLed extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ledColor = active ? color : AppColors.textSecondary;
+    final ledColor = active ? color : AppColors.textMuted;
     final fg = textColor ?? (active ? color : AppColors.textSecondary);
+    final bg = active
+        ? color.withValues(alpha: 0.12)
+        : AppColors.surfaceElevated;
+    final border = active
+        ? color.withValues(alpha: 0.35)
+        : AppColors.border;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: AppColors.wellBackground,
+        color: bg,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: active ? color.withValues(alpha: 0.7) : AppColors.border,
-        ),
+        border: Border.all(color: border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -45,9 +49,8 @@ class TactileLed extends StatelessWidget {
               boxShadow: active
                   ? [
                       BoxShadow(
-                        color: color.withValues(alpha: 0.7),
+                        color: color.withValues(alpha: 0.6),
                         blurRadius: 6,
-                        spreadRadius: 1,
                       ),
                     ]
                   : null,
@@ -60,8 +63,8 @@ class TactileLed extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.3,
                 color: fg,
               ),
             ),

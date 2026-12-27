@@ -71,6 +71,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: const InputDecoration(
                     labelText: 'Email address',
                     prefixIcon: Icon(Icons.email_outlined),
@@ -86,6 +88,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 TextFormField(
                   controller: _passwordController,
                   obscureText: _obscurePassword,
+                  style: const TextStyle(color: AppColors.onWell),
+                  cursorColor: AppColors.accent,
                   decoration: InputDecoration(
                     labelText: 'Password',
                     prefixIcon: const Icon(Icons.lock_outline),
@@ -121,7 +125,17 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 if (controller.errorMessage != null) ...[
                   const SizedBox(height: 8),
-                  _ErrorBanner(message: controller.errorMessage!),
+                  TactilePanel(
+                    borderColor: AppColors.dangerInk,
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      controller.errorMessage!,
+                      style: const TextStyle(
+                        color: AppColors.dangerInk,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 18),
                 TactileKey(
@@ -134,7 +148,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             width: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2.2,
-                              color: AppColors.background,
+                              color: AppColors.accent,
                             ),
                           )
                         : const Text('Sign In'),
@@ -164,27 +178,6 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.message});
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.danger.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.danger.withValues(alpha: 0.45)),
-      ),
-      child: Text(
-        message,
-        style: const TextStyle(color: AppColors.danger, fontSize: 13),
       ),
     );
   }

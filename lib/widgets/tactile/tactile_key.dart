@@ -3,8 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Physical hardware key that visibly depresses ~2px on press with light haptic
-/// feedback, and flattens when disabled.
+/// Flat modern action button with subtle press scale and hairline border.
 class TactileKey extends StatefulWidget {
   const TactileKey({
     super.key,
@@ -13,7 +12,7 @@ class TactileKey extends StatefulWidget {
     this.backgroundColor,
     this.foregroundColor,
     this.borderColor,
-    this.borderRadius = 14,
+    this.borderRadius = 12,
     this.minHeight = 48,
     this.minWidth = 48,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -55,17 +54,13 @@ class _TactileKeyState extends State<TactileKey> {
     final baseBg = widget.backgroundColor ??
         (widget.isPrimary ? AppColors.accent : AppColors.surfaceElevated);
     final baseFg = widget.foregroundColor ??
-        (widget.isPrimary ? AppColors.background : AppColors.textPrimary);
+        (widget.isPrimary ? AppColors.onAccent : AppColors.textPrimary);
     final edgeColor = widget.borderColor ??
         (widget.isPrimary ? AppColors.accent : AppColors.border);
 
-    final bg = enabled ? baseBg : AppColors.surface;
-    final fg = enabled ? baseFg : AppColors.textSecondary.withValues(alpha: 0.6);
-    final border = enabled
-        ? edgeColor
-        : AppColors.border.withValues(alpha: 0.5);
-
-    final travelY = (enabled && _pressed) ? 2.0 : 0.0;
+    final bg = enabled ? baseBg : AppColors.surfaceElevated.withValues(alpha: 0.45);
+    final fg = enabled ? baseFg : AppColors.textMuted;
+    final border = enabled ? edgeColor : AppColors.border.withValues(alpha: 0.5);
 
     Widget keyBody = Semantics(
       button: true,
@@ -80,42 +75,41 @@ class _TactileKeyState extends State<TactileKey> {
           behavior: HitTestBehavior.opaque,
           onTapDown: enabled
               ? (_) {
-                  HapticFeedback.lightImpact();
+                  HapticFeedback.selectionClick();
                   _setPressed(true);
                 }
               : null,
           onTapUp: enabled ? (_) => _setPressed(false) : null,
           onTapCancel: enabled ? () => _setPressed(false) : null,
           onTap: widget.onPressed,
-          child: AnimatedContainer(
+          child: AnimatedScale(
             duration: disableAnimations
                 ? Duration.zero
-                : const Duration(milliseconds: 75),
-            transform: Matrix4.translationValues(0, travelY, 0),
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(widget.borderRadius),
-              border: Border.all(color: border, width: 1),
-              boxShadow: enabled && !_pressed
-                  ? const [
-                      BoxShadow(
-                        color: AppColors.surfaceShadow,
-                        offset: Offset(0, 3),
-                        blurRadius: 4,
-                      ),
-                    ]
-                  : null,
-            ),
-            child: IconTheme(
-              data: IconThemeData(color: fg, size: 18),
-              child: DefaultTextStyle.merge(
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                : const Duration(milliseconds: 90),
+            scale: (enabled && _pressed) ? 0.97 : 1.0,
+            child: AnimatedContainer(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 90),
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                color: bg,
+                gradient: enabled && widget.isPrimary && widget.backgroundColor == null
+                    ? AppColors.brand
+                    : null,
+                borderRadius: BorderRadius.circular(widget.borderRadius),
+                border: Border.all(color: border, width: 1),
+              ),
+              child: IconTheme(
+                data: IconThemeData(color: fg, size: 18),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  child: widget.child,
                 ),
-                child: widget.child,
               ),
             ),
           ),
@@ -130,7 +124,7 @@ class _TactileKeyState extends State<TactileKey> {
   }
 }
 
-/// Segmented latching hardware key strip.
+/// Clean segmented pill selector.
 class TactileLatchingKeys<T> extends StatelessWidget {
   const TactileLatchingKeys({
     super.key,
@@ -149,7 +143,7 @@ class TactileLatchingKeys<T> extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: AppColors.wellBackground,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(
@@ -161,7 +155,7 @@ class TactileLatchingKeys<T> extends StatelessWidget {
               icon: opt.icon,
               isSelected: opt.value == selected,
               onTap: () {
-                HapticFeedback.lightImpact();
+                HapticFeedback.selectionClick();
                 onChanged(opt.value);
               },
             ),
@@ -192,24 +186,19 @@ class _LatchKeyItem<T> extends StatelessWidget {
       selected: isSelected,
       label: label,
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(9),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 42, minWidth: 48),
+          constraints: const BoxConstraints(minHeight: 40, minWidth: 48),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? AppColors.surfaceElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            color: isSelected
+                ? AppColors.surfaceElevated
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
             border: Border.all(
-              color: isSelected ? AppColors.accent : Colors.transparent,
+              color: isSelected ? AppColors.border : Colors.transparent,
             ),
-            boxShadow: isSelected
-                ? null
-                : const [
-                    BoxShadow(
-                      color: Colors.transparent,
-                    ),
-                  ],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -219,7 +208,9 @@ class _LatchKeyItem<T> extends StatelessWidget {
                 Icon(
                   icon,
                   size: 15,
-                  color: isSelected ? AppColors.accent : AppColors.textSecondary,
+                  color: isSelected
+                      ? AppColors.accent
+                      : AppColors.textSecondary,
                 ),
                 const SizedBox(width: 6),
               ],
@@ -227,8 +218,10 @@ class _LatchKeyItem<T> extends StatelessWidget {
                 label,
                 style: TextStyle(
                   fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: isSelected ? AppColors.accent : AppColors.textSecondary,
+                  fontWeight: FontWeight.w600,
+                  color: isSelected
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
                 ),
               ),
             ],

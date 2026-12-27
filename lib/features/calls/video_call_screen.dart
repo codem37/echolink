@@ -63,7 +63,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                             const Icon(
                               Icons.videocam_rounded,
                               size: 54,
-                              color: AppColors.accent,
+                              color: AppColors.accentInk,
                             ),
                             const SizedBox(height: 12),
                             Text(
@@ -126,7 +126,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                               color: controller.callState ==
                                       EchoCallState.connected
                                   ? AppColors.success
-                                  : AppColors.textSecondary,
+                                  : AppColors.metalMid,
                             ),
                           ),
                         ),
@@ -135,9 +135,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                   ),
                   StatusPill(
                     label: controller.callState.label.toUpperCase(),
-                    color: controller.callState == EchoCallState.connected
-                        ? AppColors.accent
-                        : AppColors.accent,
+                    color: AppColors.accent,
                   ),
                 ],
               ),
@@ -148,39 +146,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                 left: 12,
                 right: 12,
                 top: 72,
-                child: TactilePanel(
-                  borderColor: AppColors.danger,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.error_outline_rounded,
-                        size: 18,
-                        color: AppColors.danger,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          controller.errorMessage!,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.danger,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Dismiss error',
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: AppColors.danger,
-                        ),
-                        onPressed: controller.clearMessages,
-                      ),
-                    ],
-                  ),
-                ),
+                child: ErrorBanner(controller.errorMessage!, controller.clearMessages),
               ),
             Positioned(
               right: _pipRight,
@@ -291,7 +257,7 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
                           IconButton.filled(
                             style: IconButton.styleFrom(
                               backgroundColor: AppColors.danger,
-                              foregroundColor: AppColors.background,
+                              foregroundColor: Colors.white,
                               minimumSize: const Size(52, 52),
                             ),
                             tooltip: 'End Call',
@@ -329,9 +295,13 @@ class _CallCircleBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton.filled(
       style: IconButton.styleFrom(
-        backgroundColor:
-            active ? AppColors.surfaceElevated : AppColors.danger.withValues(alpha: 0.25),
-        foregroundColor: active ? AppColors.textPrimary : AppColors.danger,
+        backgroundColor: active
+            ? AppColors.surfaceElevated
+            : AppColors.danger.withValues(alpha: 0.16),
+        foregroundColor: active ? AppColors.accent : AppColors.dangerInk,
+        side: BorderSide(
+          color: active ? AppColors.border : AppColors.dangerInk,
+        ),
         minimumSize: const Size(48, 48),
       ),
       tooltip: tooltip,

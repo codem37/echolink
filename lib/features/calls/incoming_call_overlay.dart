@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/session_models.dart';
+import '../../widgets/echolink_widgets.dart';
 import '../../widgets/tactile/tactile.dart';
 
 /// Full-screen Incoming Voice / Video Call overlay with Accept & Reject.
@@ -28,39 +29,7 @@ class IncomingCallOverlay extends StatelessWidget {
           child: Column(
             children: [
               if (controller.errorMessage != null) ...[
-                TactilePanel(
-                  borderColor: AppColors.danger,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.error_outline_rounded,
-                        size: 18,
-                        color: AppColors.danger,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          controller.errorMessage!,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.danger,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Dismiss error',
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 18,
-                          color: AppColors.danger,
-                        ),
-                        onPressed: controller.clearMessages,
-                      ),
-                    ],
-                  ),
-                ),
+                ErrorBanner(controller.errorMessage!, controller.clearMessages),
               ],
               const Spacer(),
               Container(
@@ -68,7 +37,7 @@ class IncomingCallOverlay extends StatelessWidget {
                 height: 112,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppColors.accent.withValues(alpha: 0.16),
+                  color: AppColors.surfaceElevated,
                   border: Border.all(color: AppColors.accent, width: 2.5),
                 ),
                 child: Icon(
@@ -83,7 +52,7 @@ class IncomingCallOverlay extends StatelessWidget {
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.accent,
+                  color: AppColors.accentInk,
                 ),
               ),
               const SizedBox(height: 8),
@@ -106,7 +75,7 @@ class IncomingCallOverlay extends StatelessWidget {
                     child: TactileKey(
                       isPrimary: true,
                       backgroundColor: AppColors.danger,
-                      foregroundColor: AppColors.background,
+                      foregroundColor: Colors.white,
                       borderColor: AppColors.danger,
                       onPressed: controller.rejectIncomingCall,
                       child: const Row(

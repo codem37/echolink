@@ -38,7 +38,7 @@ class ConnectionStatusScreen extends StatelessWidget {
         phaseBadge = 'AUDIO INTERRUPTED';
         break;
       case WebRtcConnectionPhase.failed:
-        phaseColor = AppColors.danger;
+        phaseColor = AppColors.dangerOnWell;
         phaseBadge = 'CONNECTION FAILED';
         break;
       case WebRtcConnectionPhase.disconnected:
@@ -56,91 +56,91 @@ class ConnectionStatusScreen extends StatelessWidget {
             TactilePanel(
               padding: const EdgeInsets.all(20),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    StatusPill(
-                      label: phaseBadge,
-                      color: phaseColor,
-                      icon: Icons.sensors_rounded,
-                    ),
-                    const SizedBox(height: 18),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  StatusPill(
+                    label: phaseBadge,
+                    color: phaseColor,
+                    icon: Icons.sensors_rounded,
+                  ),
+                  const SizedBox(height: 18),
+                  _DiagRow(
+                    label: 'Firebase Backend',
+                    value: controller.firebaseConfigured
+                        ? 'Connected'
+                        : 'Not configured (Local Preview)',
+                  ),
+                  _DiagRow(
+                    label: 'Pairing State',
+                    value: controller.isPaired ? 'Active (2 members)' : 'Unpaired',
+                  ),
+                  _DiagRow(
+                    label: 'Signaling Session',
+                    value: session?.status.name ?? 'none',
+                  ),
+                  _DiagRow(
+                    label: 'WebRTC Phase',
+                    value: diag.phase.label,
+                  ),
+                  _DiagRow(label: 'WebRTC Peer', value: diag.peerState),
+                  _DiagRow(label: 'ICE State', value: diag.iceState),
+                  _DiagRow(label: 'Signaling', value: diag.signalingState),
+                  _DiagRow(
+                    label: 'Media Transport',
+                    value: 'DTLS-SRTP Encrypted',
+                  ),
+                  _DiagRow(
+                    label: 'TURN Endpoint',
+                    value: controller.isTurnEndpointConfigured
+                        ? 'Configured (${diag.turnServersCount} TURN)'
+                        : 'Not configured (STUN only)',
+                  ),
+                  if (controller.isTurnEndpointConfigured) ...[
                     _DiagRow(
-                      label: 'Firebase Backend',
-                      value: controller.firebaseConfigured
-                          ? 'Connected'
-                          : 'Not configured (Local Preview)',
+                      label: 'TURN Transports',
+                      value:
+                          'UDP:${controller.turnFetchDiagnostics.hasUdp ? "Y" : "N"} · '
+                          'TCP:${controller.turnFetchDiagnostics.hasTcp ? "Y" : "N"} · '
+                          'TLS:${controller.turnFetchDiagnostics.hasTls ? "Y" : "N"} · '
+                          'Creds:${controller.turnFetchDiagnostics.hasCredentials ? "Y" : "N"}',
                     ),
-                    _DiagRow(
-                      label: 'Pairing State',
-                      value: controller.isPaired ? 'Active (2 members)' : 'Unpaired',
-                    ),
-                    _DiagRow(
-                      label: 'Signaling Session',
-                      value: session?.status.name ?? 'none',
-                    ),
-                    _DiagRow(
-                      label: 'WebRTC Phase',
-                      value: diag.phase.label,
-                    ),
-                    _DiagRow(label: 'WebRTC Peer', value: diag.peerState),
-                    _DiagRow(label: 'ICE State', value: diag.iceState),
-                    _DiagRow(label: 'Signaling', value: diag.signalingState),
-                    _DiagRow(
-                      label: 'Media Transport',
-                      value: 'DTLS-SRTP Encrypted',
-                    ),
-                    _DiagRow(
-                      label: 'TURN Endpoint',
-                      value: controller.isTurnEndpointConfigured
-                          ? 'Configured (${diag.turnServersCount} TURN)'
-                          : 'Not configured (STUN only)',
-                    ),
-                    if (controller.isTurnEndpointConfigured) ...[
+                    if (controller.turnFetchDiagnostics.httpStatus != null)
                       _DiagRow(
-                        label: 'TURN Transports',
+                        label: 'TURN HTTP Status',
                         value:
-                            'UDP:${controller.turnFetchDiagnostics.hasUdp ? "Y" : "N"} · '
-                            'TCP:${controller.turnFetchDiagnostics.hasTcp ? "Y" : "N"} · '
-                            'TLS:${controller.turnFetchDiagnostics.hasTls ? "Y" : "N"} · '
-                            'Creds:${controller.turnFetchDiagnostics.hasCredentials ? "Y" : "N"}',
+                            'HTTP ${controller.turnFetchDiagnostics.httpStatus}',
                       ),
-                      if (controller.turnFetchDiagnostics.httpStatus != null)
-                        _DiagRow(
-                          label: 'TURN HTTP Status',
-                          value:
-                              'HTTP ${controller.turnFetchDiagnostics.httpStatus}',
-                        ),
-                      if (controller.turnFetchDiagnostics.errorSummary != null)
-                        _DiagRow(
-                          label: 'TURN Fetch Error',
-                          value: controller.turnFetchDiagnostics.errorSummary!,
-                        ),
-                    ],
-                    _DiagRow(
-                      label: 'ICE Policy',
-                      value: controller.forceRelayMode
-                          ? 'relay (Diagnostic)'
-                          : 'all (P2P + TURN fallback)',
-                    ),
-                    _DiagRow(
-                      label: 'Network Path',
-                      value: diag.phase == WebRtcConnectionPhase.connected
-                          ? (diag.usingTurnRelay
-                              ? 'TURN Relay'
-                              : 'Direct P2P')
-                          : 'Pending',
-                    ),
-                    _DiagRow(
-                      label: 'Bluetooth Audio',
-                      value: diag.bluetoothRouteActive ? 'Active' : 'Inactive',
-                    ),
-                    _DiagRow(
-                      label: 'Background Service',
-                      value: diag.backgroundServiceActive ? 'Running' : 'Stopped',
-                      showDivider: false,
-                    ),
+                    if (controller.turnFetchDiagnostics.errorSummary != null)
+                      _DiagRow(
+                        label: 'TURN Fetch Error',
+                        value: controller.turnFetchDiagnostics.errorSummary!,
+                      ),
                   ],
-                ),
+                  _DiagRow(
+                    label: 'ICE Policy',
+                    value: controller.forceRelayMode
+                        ? 'relay (Diagnostic)'
+                        : 'all (P2P + TURN fallback)',
+                  ),
+                  _DiagRow(
+                    label: 'Network Path',
+                    value: diag.phase == WebRtcConnectionPhase.connected
+                        ? (diag.usingTurnRelay
+                            ? 'TURN Relay'
+                            : 'Direct P2P')
+                        : 'Pending',
+                  ),
+                  _DiagRow(
+                    label: 'Bluetooth Audio',
+                    value: diag.bluetoothRouteActive ? 'Active' : 'Inactive',
+                  ),
+                  _DiagRow(
+                    label: 'Background Service',
+                    value: diag.backgroundServiceActive ? 'Running' : 'Stopped',
+                    showDivider: false,
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
             Card(
@@ -166,13 +166,12 @@ class ConnectionStatusScreen extends StatelessWidget {
             ),
             if (diag.lastError != null) ...[
               const SizedBox(height: 14),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    diag.lastError!,
-                    style: const TextStyle(color: AppColors.accent),
-                  ),
+              TactilePanel(
+                borderColor: AppColors.dangerInk,
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  diag.lastError!,
+                  style: const TextStyle(color: AppColors.dangerInk),
                 ),
               ),
             ],

@@ -86,7 +86,7 @@ class PairingConfirmationScreen extends StatelessWidget {
               if (controller.errorMessage != null) ...[
                 Text(
                   controller.errorMessage!,
-                  style: const TextStyle(color: AppColors.danger),
+                  style: const TextStyle(color: AppColors.dangerInk),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 12),
@@ -108,7 +108,7 @@ class PairingConfirmationScreen extends StatelessWidget {
                         width: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.2,
-                          color: AppColors.background,
+                          color: AppColors.accent,
                         ),
                       )
                     : const Text('Confirm & Pair'),

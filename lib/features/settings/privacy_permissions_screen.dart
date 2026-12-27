@@ -39,104 +39,104 @@ class _PrivacyPermissionsScreenState extends State<PrivacyPermissionsScreen> {
             TactilePanel(
               padding: const EdgeInsets.all(20),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'RUNTIME PERMISSIONS',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                      ),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'RUNTIME PERMISSIONS',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
                     ),
-                    const SizedBox(height: 12),
-                    _PermissionTile(
-                      icon: Icons.mic_rounded,
-                      title: 'Microphone',
-                      subtitle: 'Used only when Person A taps Start Sharing.',
-                      granted: perms.microphoneGranted,
-                      onRequest: controller.requestMicrophonePermission,
+                  ),
+                  const SizedBox(height: 12),
+                  _PermissionTile(
+                    icon: Icons.mic_rounded,
+                    title: 'Microphone',
+                    subtitle: 'Used only when Person A taps Start Sharing.',
+                    granted: perms.microphoneGranted,
+                    onRequest: controller.requestMicrophonePermission,
+                  ),
+                  const Divider(height: 20),
+                  _PermissionTile(
+                    icon: Icons.videocam_rounded,
+                    title: 'Camera',
+                    subtitle: 'Used only during Video Calls when camera is on.',
+                    granted: perms.cameraGranted,
+                    onRequest: controller.requestCameraPermission,
+                  ),
+                  const Divider(height: 20),
+                  _PermissionTile(
+                    icon: Icons.location_on_rounded,
+                    title: 'Location',
+                    subtitle:
+                        'Used only when you tap Share Location on the Map tab.',
+                    granted: controller.locationPermissionStatus?.foregroundGranted ??
+                        false,
+                    onRequest: controller.requestLocationPermission,
+                  ),
+                  const Divider(height: 20),
+                  _PermissionTile(
+                    icon: Icons.notifications_active_outlined,
+                    title: 'Ongoing Notification (Android)',
+                    subtitle:
+                        'Displays active microphone indicator & Stop button.',
+                    granted: perms.notificationsGranted,
+                    onRequest: controller.requestNotificationPermission,
+                  ),
+                  const Divider(height: 20),
+                  _PermissionTile(
+                    icon: Icons.bluetooth_audio_rounded,
+                    title: 'Bluetooth Audio',
+                    subtitle: 'Routes audio to paired headsets when available.',
+                    granted: perms.bluetoothGranted,
+                    onRequest: controller.requestBluetoothPermission,
+                  ),
+                  const SizedBox(height: 16),
+                  TactileKey(
+                    onPressed: controller.openAppSettings,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.open_in_new_rounded, size: 18),
+                        SizedBox(width: 8),
+                        Text('Open System App Settings'),
+                      ],
                     ),
-                    const Divider(height: 20),
-                    _PermissionTile(
-                      icon: Icons.videocam_rounded,
-                      title: 'Camera',
-                      subtitle: 'Used only during Video Calls when camera is on.',
-                      granted: perms.cameraGranted,
-                      onRequest: controller.requestCameraPermission,
-                    ),
-                    const Divider(height: 20),
-                    _PermissionTile(
-                      icon: Icons.location_on_rounded,
-                      title: 'Location',
-                      subtitle:
-                          'Used only when you tap Share Location on the Map tab.',
-                      granted: controller.locationPermissionStatus?.foregroundGranted ??
-                          false,
-                      onRequest: controller.requestLocationPermission,
-                    ),
-                    const Divider(height: 20),
-                    _PermissionTile(
-                      icon: Icons.notifications_active_outlined,
-                      title: 'Ongoing Notification (Android)',
-                      subtitle:
-                          'Displays active microphone indicator & Stop button.',
-                      granted: perms.notificationsGranted,
-                      onRequest: controller.requestNotificationPermission,
-                    ),
-                    const Divider(height: 20),
-                    _PermissionTile(
-                      icon: Icons.bluetooth_audio_rounded,
-                      title: 'Bluetooth Audio',
-                      subtitle: 'Routes audio to paired headsets when available.',
-                      granted: perms.bluetoothGranted,
-                      onRequest: controller.requestBluetoothPermission,
-                    ),
-                    const SizedBox(height: 16),
-                    TactileKey(
-                      onPressed: controller.openAppSettings,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.open_in_new_rounded, size: 18),
-                          SizedBox(width: 8),
-                          Text('Open System App Settings'),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
-            TactilePanel(
-              padding: const EdgeInsets.all(20),
+            const TactilePanel(
+              padding: EdgeInsets.all(20),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'CONSENT & PLATFORM GUARANTEES',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                      ),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'CONSENT & PLATFORM GUARANTEES',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
                     ),
-                    SizedBox(height: 12),
-                    Text(
-                      '• Person B can never activate Person A\'s microphone remotely.\n'
-                      '• No audio is recorded, cached, or stored in Firestore or Cloud Storage.\n'
-                      '• Android and iOS may suspend or terminate background audio due to OS power policies, calls, or Siri interruptions.\n'
-                      '• Either user can unpair at any time to revoke signaling access immediately.',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13.5,
-                        height: 1.55,
-                      ),
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    '• Person B can never activate Person A\'s microphone remotely.\n'
+                    '• No audio is recorded, cached, or stored in Firestore or Cloud Storage.\n'
+                    '• Android and iOS may suspend or terminate background audio due to OS power policies, calls, or Siri interruptions.\n'
+                    '• Either user can unpair at any time to revoke signaling access immediately.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13.5,
+                      height: 1.55,
                     ),
-                  ],
-                ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -166,7 +166,7 @@ class _PermissionTile extends StatelessWidget {
       children: [
         Icon(
           icon,
-          color: granted ? AppColors.accent : AppColors.textSecondary,
+          color: granted ? AppColors.accentInk : AppColors.textSecondary,
         ),
         const SizedBox(width: 14),
         Expanded(

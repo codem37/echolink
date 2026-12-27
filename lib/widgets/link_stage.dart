@@ -16,7 +16,7 @@ enum LinkStageMode {
   interrupted,
 }
 
-/// Shared visual link stage showing both paired users and state-driven audio link.
+/// Visual link stage showing both paired users and state-driven audio link.
 class LinkStage extends StatefulWidget {
   const LinkStage({
     super.key,
@@ -150,13 +150,13 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
       LinkStageMode.connected => AppColors.success,
       LinkStageMode.interrupted => AppColors.danger,
       LinkStageMode.partnerReady => AppColors.partner,
-      LinkStageMode.connecting => AppColors.accent,
-      LinkStageMode.muted => AppColors.textSecondary,
+      LinkStageMode.connecting => AppColors.warning,
+      LinkStageMode.muted => AppColors.warning,
       LinkStageMode.idle => AppColors.textSecondary,
     };
 
     return TactilePanel(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -167,40 +167,41 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
                   widget.statusLine,
                   style: const TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               TactileLed(
-                label: mode == LinkStageMode.connected
-                    ? 'LIVE'
-                    : (mode == LinkStageMode.connecting
-                        ? 'LINKING'
-                        : (mode == LinkStageMode.interrupted
-                            ? 'PAUSED'
-                            : (mode == LinkStageMode.muted
-                                ? 'MUTED'
-                                : (mode == LinkStageMode.partnerReady
-                                    ? 'READY'
-                                    : 'IDLE')))),
+                label: switch (mode) {
+                  LinkStageMode.connected => 'LIVE',
+                  LinkStageMode.connecting => 'LINKING',
+                  LinkStageMode.interrupted => 'PAUSED',
+                  LinkStageMode.muted => 'MUTED',
+                  LinkStageMode.partnerReady => 'READY',
+                  LinkStageMode.idle => 'IDLE',
+                },
                 active: mode != LinkStageMode.idle,
                 color: statusColor,
               ),
             ],
           ),
-            const SizedBox(height: 16),
-            AnimatedBuilder(
-              animation: Listenable.merge([_loopController, _toneController]),
-              builder: (context, _) {
-                final loopT = disableAnimations ? 0.0 : _loopController.value;
-                final toneT = disableAnimations ? 0.0 : _toneController.value;
-                final toneActive = !disableAnimations && _toneController.isAnimating;
-                final shakeDx = toneActive && toneT > 0.72
-                    ? math.sin((toneT - 0.72) * math.pi * 12) * 5.0
-                    : 0.0;
+          const SizedBox(height: 16),
+          AnimatedBuilder(
+            animation: Listenable.merge([_loopController, _toneController]),
+            builder: (context, _) {
+              final loopT = disableAnimations ? 0.0 : _loopController.value;
+              final toneT = disableAnimations ? 0.0 : _toneController.value;
+              final toneActive = !disableAnimations && _toneController.isAnimating;
+              final shakeDx = toneActive && toneT > 0.72
+                  ? math.sin((toneT - 0.72) * math.pi * 12) * 5.0
+                  : 0.0;
 
-                return SizedBox(
+              return TactileWell(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                child: SizedBox(
                   height: 82,
                   child: Row(
                     children: [
@@ -229,7 +230,7 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
                                     child: const Icon(
                                       Icons.sync_rounded,
                                       size: 18,
-                                      color: AppColors.accent,
+                                      color: AppColors.warning,
                                     ),
                                   )
                                 : (mode == LinkStageMode.interrupted
@@ -259,20 +260,21 @@ class _LinkStageState extends State<LinkStage> with TickerProviderStateMixin {
                       ),
                     ],
                   ),
-                );
-              },
+                ),
+              );
+            },
+          ),
+          if (widget.errorLine != null && widget.errorLine!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              widget.errorLine!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.dangerInk, fontSize: 12),
             ),
-            if (widget.errorLine != null && widget.errorLine!.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                widget.errorLine!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.danger, fontSize: 12),
-              ),
-            ],
           ],
-        ),
+        ],
+      ),
     );
   }
 }
@@ -321,7 +323,7 @@ class _StageAvatar extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: AppColors.surfaceElevated,
-                border: Border.all(color: ringColor, width: 2.5),
+                border: Border.all(color: ringColor, width: 2),
               ),
               alignment: Alignment.center,
               child: Text(
@@ -329,7 +331,7 @@ class _StageAvatar extends StatelessWidget {
                 style: TextStyle(
                   color: ringColor,
                   fontSize: 18,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -347,7 +349,7 @@ class _StageAvatar extends StatelessWidget {
                   child: Icon(
                     badgeIcon,
                     size: 13,
-                    color: AppColors.background,
+                    color: Colors.white,
                   ),
                 ),
               ),
@@ -405,7 +407,7 @@ class _LinkCurvePainter extends CustomPainter {
     if (mode == LinkStageMode.muted) {
       final flatPaint = Paint()
         ..color = AppColors.border
-        ..strokeWidth = 2.2
+        ..strokeWidth = 2.0
         ..style = PaintingStyle.stroke;
       canvas.drawLine(start, end, flatPaint);
     } else if (mode == LinkStageMode.interrupted) {
@@ -430,8 +432,8 @@ class _LinkCurvePainter extends CustomPainter {
       }
     } else if (mode == LinkStageMode.connecting) {
       final dashPaint = Paint()
-        ..color = AppColors.accent
-        ..strokeWidth = 2.4
+        ..color = AppColors.warning
+        ..strokeWidth = 2.2
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       const segments = 8;
@@ -449,7 +451,7 @@ class _LinkCurvePainter extends CustomPainter {
     } else if (mode == LinkStageMode.connected) {
       final basePaint = Paint()
         ..color = AppColors.border
-        ..strokeWidth = 2.0
+        ..strokeWidth = 1.8
         ..style = PaintingStyle.stroke;
       final path = Path()
         ..moveTo(start.dx, start.dy)
@@ -473,7 +475,7 @@ class _LinkCurvePainter extends CustomPainter {
         ..color = AppColors.accent
         ..style = PaintingStyle.fill;
       canvas.drawCircle(bellPt, 9, glowPaint);
-      canvas.drawCircle(bellPt, 5, bellPaint);
+      canvas.drawCircle(bellPt, 4.5, bellPaint);
     }
   }
 
@@ -492,7 +494,7 @@ class _LinkCurvePainter extends CustomPainter {
       var t = (loopProgress + (i / 3.0)) % 1.0;
       if (reverse) t = 1.0 - t;
       final pt = _quadPoint(start, control, end, t);
-      canvas.drawCircle(pt, 4.0, paint);
+      canvas.drawCircle(pt, 3.8, paint);
     }
   }
 
@@ -506,8 +508,8 @@ class _LinkCurvePainter extends CustomPainter {
   }
 }
 
-/// Large circular main control with ripple rings only while live, flanked by
-/// smaller round Mute and Speaker/Earpiece buttons.
+/// Primary circular live control with animated ripple rings while active,
+/// flanked by clean round Mute and Speaker/Earpiece buttons.
 class TalkPrimaryControls extends StatefulWidget {
   const TalkPrimaryControls({
     super.key,
@@ -532,7 +534,7 @@ class TalkPrimaryControls extends StatefulWidget {
   final String mainLabel;
   final VoidCallback? onMainPressed;
   final bool isMuted;
-  final VoidCallback onMutePressed;
+  final VoidCallback? onMutePressed;
   final bool speakerOn;
   final VoidCallback onSpeakerPressed;
   final IconData muteIcon;
@@ -593,7 +595,7 @@ class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
     final buttonColor = widget.isLive ? AppColors.danger : AppColors.accent;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -602,9 +604,10 @@ class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
             tooltip: widget.isMuted ? widget.unmuteTooltip : widget.muteTooltip,
             icon: widget.isMuted ? widget.muteIcon : widget.unmuteIcon,
             active: widget.isMuted,
+            activeColor: AppColors.danger,
             onPressed: widget.onMutePressed,
           ),
-          const SizedBox(width: 20),
+          const SizedBox(width: 24),
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -629,48 +632,40 @@ class _TalkPrimaryControlsState extends State<TalkPrimaryControls>
                       ],
                     );
                   },
-                  child: SizedBox(
-                    width: 72,
-                    height: 72,
-                    child: IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: buttonColor,
-                        foregroundColor: AppColors.background,
-                        disabledBackgroundColor: AppColors.surfaceElevated,
-                        disabledForegroundColor: AppColors.textSecondary,
-                        minimumSize: const Size(72, 72),
-                      ),
-                      tooltip: widget.mainLabel,
-                      icon: Icon(widget.mainIcon, size: 32),
-                      onPressed: widget.isEnabled
-                          ? () {
-                              HapticFeedback.lightImpact();
-                              widget.onMainPressed?.call();
-                            }
-                          : null,
-                    ),
+                  child: HardwareTalkButton(
+                    isLive: widget.isLive,
+                    icon: widget.mainIcon,
+                    label: widget.mainLabel,
+                    showLabel: false,
+                    onPressed: widget.isEnabled
+                        ? () {
+                            HapticFeedback.lightImpact();
+                            widget.onMainPressed?.call();
+                          }
+                        : null,
                   ),
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 widget.mainLabel,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
                   color: AppColors.textPrimary,
                 ),
               ),
             ],
           ),
-          const SizedBox(width: 20),
+          const SizedBox(width: 24),
           _SmallRoundControl(
             tooltip: widget.speakerOn ? 'Switch to Earpiece' : 'Switch to Speaker',
             icon: widget.speakerOn
                 ? Icons.volume_up_rounded
                 : Icons.phone_in_talk_rounded,
             active: widget.speakerOn,
+            activeColor: AppColors.accent,
             onPressed: widget.onSpeakerPressed,
           ),
         ],
@@ -687,14 +682,14 @@ class _RippleRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = 72.0 + (progress * 24.0);
+    final size = 76.0 + (progress * 24.0);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         border: Border.all(
-          color: color.withValues(alpha: (1.0 - progress).clamp(0.0, 0.55)),
+          color: color.withValues(alpha: (1.0 - progress).clamp(0.0, 0.45)),
           width: 2,
         ),
       ),
@@ -707,13 +702,15 @@ class _SmallRoundControl extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.active,
+    required this.activeColor,
     required this.onPressed,
   });
 
   final String tooltip;
   final IconData icon;
   final bool active;
-  final VoidCallback onPressed;
+  final Color activeColor;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -723,20 +720,110 @@ class _SmallRoundControl extends StatelessWidget {
       child: IconButton.filledTonal(
         tooltip: tooltip,
         style: IconButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          backgroundColor:
-              active ? AppColors.surfaceElevated : AppColors.surface,
-          foregroundColor:
-              active ? AppColors.accent : AppColors.textSecondary,
+          minimumSize: const Size(52, 52),
+          backgroundColor: active
+              ? activeColor.withValues(alpha: 0.16)
+              : AppColors.surfaceElevated,
+          foregroundColor: active ? activeColor : AppColors.textPrimary,
           side: BorderSide(
-            color: active ? AppColors.accent : AppColors.border,
+            color: active
+                ? activeColor.withValues(alpha: 0.45)
+                : AppColors.border,
           ),
         ),
         icon: Icon(icon, size: 22),
-        onPressed: () {
-          HapticFeedback.lightImpact();
-          onPressed();
-        },
+        onPressed: onPressed == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onPressed!();
+              },
+      ),
+    );
+  }
+}
+
+/// Clean flat circular Talk/Stop button with soft glow when live.
+class HardwareTalkButton extends StatelessWidget {
+  const HardwareTalkButton({
+    super.key,
+    required this.isLive,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.showLabel = true,
+  });
+
+  final bool isLive;
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool showLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    final fill = !enabled
+        ? AppColors.surfaceElevated
+        : (isLive ? AppColors.danger : AppColors.accent);
+    final fg = !enabled
+        ? AppColors.textMuted
+        : (isLive ? Colors.white : AppColors.onAccent);
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      toggled: isLive,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onPressed,
+                child: Ink(
+                  width: 78,
+                  height: 78,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: fill,
+                    gradient: enabled && !isLive ? AppColors.brand : null,
+                    border: Border.all(
+                      color: enabled ? fill : AppColors.border,
+                      width: 1.5,
+                    ),
+                    boxShadow: enabled
+                        ? [
+                            BoxShadow(
+                              color: fill.withValues(alpha: 0.35),
+                              blurRadius: 18,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Center(
+                    child: Icon(icon, size: 32, color: fg),
+                  ),
+                ),
+              ),
+            ),
+            if (showLabel) ...[
+              const SizedBox(height: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

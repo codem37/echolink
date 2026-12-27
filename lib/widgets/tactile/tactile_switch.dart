@@ -3,8 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Physical hardware slide/rocker switch with a recessed track, raised thumb,
-/// and 48dp minimum touch target.
+/// Minimal modern toggle switch with crisp 48dp touch target.
 class TactileSwitch extends StatelessWidget {
   const TactileSwitch({
     super.key,
@@ -32,26 +31,28 @@ class TactileSwitch extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         onTap: enabled
             ? () {
-                HapticFeedback.lightImpact();
+                HapticFeedback.selectionClick();
                 onChanged!(!value);
               }
             : null,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
+          constraints: const BoxConstraints(minWidth: 52, minHeight: 48),
           alignment: Alignment.center,
           child: AnimatedContainer(
             duration: disableAnimations
                 ? Duration.zero
                 : const Duration(milliseconds: 140),
-            width: 52,
-            height: 30,
+            width: 46,
+            height: 26,
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
-              color: AppColors.wellBackground,
+              color: value && enabled
+                  ? activeColor
+                  : AppColors.surfaceElevated,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
                 color: value && enabled ? activeColor : AppColors.border,
-                width: 1.2,
+                width: 1,
               ),
             ),
             child: AnimatedAlign(
@@ -60,25 +61,13 @@ class TactileSwitch extends StatelessWidget {
                   : const Duration(milliseconds: 140),
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: Container(
-                width: 22,
-                height: 22,
+                width: 18,
+                height: 18,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: !enabled
-                      ? AppColors.textSecondary.withValues(alpha: 0.4)
-                      : (value ? activeColor : AppColors.surfaceElevated),
-                  border: Border.all(
-                    color: value && enabled
-                        ? activeColor
-                        : AppColors.surfaceHighlight,
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: AppColors.surfaceShadow,
-                      offset: Offset(0, 2),
-                      blurRadius: 3,
-                    ),
-                  ],
+                      ? AppColors.textMuted
+                      : (value ? AppColors.onAccent : AppColors.textPrimary),
                 ),
               ),
             ),
@@ -89,7 +78,7 @@ class TactileSwitch extends StatelessWidget {
   }
 }
 
-/// Hardware toggle row combining title/subtitle with [TactileSwitch].
+/// Toggle row combining title/subtitle with [TactileSwitch].
 class TactileSwitchTile extends StatelessWidget {
   const TactileSwitchTile({
     super.key,
@@ -126,7 +115,7 @@ class TactileSwitchTile extends StatelessWidget {
                 Text(
                   subtitle!,
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 12.5,
                     color: AppColors.textSecondary,
                   ),
                 ),

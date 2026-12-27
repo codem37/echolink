@@ -71,7 +71,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.danger,
-              foregroundColor: AppColors.background,
+              foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete'),
@@ -104,8 +104,8 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
           if (isListener)
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.danger,
-                side: const BorderSide(color: AppColors.danger),
+                foregroundColor: AppColors.dangerInk,
+                side: const BorderSide(color: AppColors.dangerInk),
               ),
               onPressed: () => Navigator.of(ctx).pop('delete_and_unpair'),
               child: const Text('Delete History & Unpair'),
@@ -113,7 +113,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: AppColors.danger,
-              foregroundColor: AppColors.background,
+              foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop('unpair'),
             child: const Text('Unpair'),
@@ -122,8 +122,10 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
       ),
     );
     if (choice == 'delete_and_unpair') {
-      await controller.deleteLocationHistory();
-      await controller.unpair();
+      // Keep the pair if deletion fails, so the error stays visible.
+      if (await controller.deleteLocationHistory()) {
+        await controller.unpair();
+      }
     } else if (choice == 'unpair') {
       await controller.unpair();
     }
@@ -156,38 +158,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
             const SizedBox(height: 12),
           ],
           if (controller.errorMessage != null) ...[
-            TactilePanel(
-              borderColor: AppColors.danger,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    size: 18,
-                    color: AppColors.danger,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      controller.errorMessage!,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.danger,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Dismiss error',
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: AppColors.danger,
-                    ),
-                    onPressed: controller.clearMessages,
-                  ),
-                ],
-              ),
-            ),
+            ErrorBanner(controller.errorMessage!, controller.clearMessages),
             const SizedBox(height: 12),
           ],
           if (controller.infoMessage != null) ...[
@@ -205,12 +176,19 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                   Expanded(
                     child: Text(
                       controller.infoMessage!,
-                      style: const TextStyle(fontSize: 13),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.onWell,
+                      ),
                     ),
                   ),
                   IconButton(
                     tooltip: 'Dismiss message',
-                    icon: const Icon(Icons.close_rounded, size: 18),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: AppColors.onWell,
+                    ),
                     onPressed: controller.clearMessages,
                   ),
                 ],
@@ -220,7 +198,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
           ],
           if (pendingReq != null) ...[
             TactilePanel(
-              borderColor: AppColors.accent,
+              borderColor: AppColors.accentInk,
               padding:
                   const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
@@ -228,7 +206,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                   const Icon(
                     Icons.mic_none_rounded,
                     size: 20,
-                    color: AppColors.accent,
+                    color: AppColors.accentInk,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -298,6 +276,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                     child: _TalkActionTile(
                       icon: Icons.call_rounded,
                       label: 'Voice Call',
+                      color: AppColors.success,
                       onPressed:
                           controller.isBusy ? null : controller.startVoiceCall,
                     ),
@@ -307,6 +286,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                     child: _TalkActionTile(
                       icon: Icons.videocam_rounded,
                       label: 'Video Call',
+                      color: AppColors.partner,
                       onPressed:
                           controller.isBusy ? null : controller.startVideoCall,
                     ),
@@ -316,6 +296,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                     child: _TalkActionTile(
                       icon: Icons.volume_up_rounded,
                       label: 'Send tone',
+                      color: AppColors.warning,
                       badgeText: controller.partnerAllowsTones ? null : 'off',
                       onPressed: controller.isBusy
                           ? null
@@ -331,9 +312,10 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
+                    fontWeight: FontWeight.w700,
                     color: controller.pingStatusMessage == 'Sent'
-                        ? AppColors.success
-                        : AppColors.danger,
+                        ? AppColors.accentInk
+                        : AppColors.dangerInk,
                   ),
                 ),
               ],
@@ -415,7 +397,7 @@ class _VoiceWorkspaceScreenState extends State<VoiceWorkspaceScreen> {
           ),
         );
 
-        final tabTitles = const ['EchoLink · Talk', 'EchoLink · Map', 'EchoLink · Settings'];
+        const tabTitles = ['EchoLink · Talk', 'EchoLink · Map', 'EchoLink · Settings'];
 
         return Scaffold(
           appBar: AppBar(
@@ -516,7 +498,10 @@ class _SettingsTabContent extends StatelessWidget {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.security_rounded, color: AppColors.accent),
+                leading: const Icon(
+                  Icons.security_rounded,
+                  color: AppColors.accentInk,
+                ),
                 title: const Text('Permissions'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -527,7 +512,10 @@ class _SettingsTabContent extends StatelessWidget {
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.network_check_rounded, color: AppColors.accent),
+                leading: const Icon(
+                  Icons.network_check_rounded,
+                  color: AppColors.accentInk,
+                ),
                 title: const Text('Connection Diagnostics'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -548,8 +536,8 @@ class _SettingsTabContent extends StatelessWidget {
         const SizedBox(height: 16),
         if (controller.currentRole == PairRole.listener) ...[
           TactileKey(
-            borderColor: AppColors.danger,
-            foregroundColor: AppColors.danger,
+            borderColor: AppColors.dangerInk,
+            foregroundColor: AppColors.dangerInk,
             onPressed: controller.isBusy ? null : onDeleteHistory,
             child: const Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -568,8 +556,8 @@ class _SettingsTabContent extends StatelessWidget {
           const SizedBox(height: 10),
         ],
         TactileKey(
-          borderColor: AppColors.danger,
-          foregroundColor: AppColors.danger,
+          borderColor: AppColors.dangerInk,
+          foregroundColor: AppColors.dangerInk,
           onPressed: controller.isBusy ? null : onUnpair,
           child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -607,7 +595,10 @@ class _TalkActionTile extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.badgeText,
+    required this.color,
   });
+
+  final Color color;
 
   final IconData icon;
   final String label;
@@ -617,7 +608,10 @@ class _TalkActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return TactileKey(
-      minHeight: 60,
+      minHeight: 68,
+      foregroundColor: color,
+      borderColor: color.withValues(alpha: 0.55),
+      backgroundColor: color.withValues(alpha: 0.14),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       onPressed: onPressed,
       child: Stack(
@@ -658,7 +652,7 @@ class _TalkActionTile extends StatelessWidget {
                   badgeText!,
                   style: const TextStyle(
                     fontSize: 10,
-                    color: AppColors.textSecondary,
+                    color: AppColors.onWell,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

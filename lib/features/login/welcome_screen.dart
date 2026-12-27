@@ -45,11 +45,10 @@ class WelcomeScreen extends StatelessWidget {
                               width: 44,
                               height: 44,
                               decoration: BoxDecoration(
-                                color: AppColors.accent.withValues(alpha: 0.14),
+                                color: AppColors.surfaceElevated,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color:
-                                      AppColors.accent.withValues(alpha: 0.35),
+                                  color: AppColors.border,
                                 ),
                               ),
                               child: const Icon(
@@ -188,7 +187,7 @@ class _FeatureRow extends StatelessWidget {
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: AppColors.accent.withValues(alpha: 0.12),
+            color: AppColors.surfaceElevated,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Icon(icon, color: AppColors.accent, size: 19),
