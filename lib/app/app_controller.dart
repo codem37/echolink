@@ -87,6 +87,8 @@ class AppController extends ChangeNotifier {
   Timer? _quotaTimer;
   Timer? _callDurationTimer;
   Timer? _ringTimeoutTimer;
+  Timer? _callFailureGraceTimer;
+  bool _callStartedMedia = false;
 
   AppUser? _user;
   PairConnection? _activePair;
@@ -304,8 +306,14 @@ class AppController extends ChangeNotifier {
         backgroundServiceActive: _diagnostics.backgroundServiceActive,
       );
       if (_callState.isActive) {
+        final canPromoteToConnected = _callState == EchoCallState.connecting ||
+            _callState == EchoCallState.reconnecting ||
+            (_callState == EchoCallState.ringing &&
+                (_activeCall?.callState == EchoCallState.connecting ||
+                    _activeCall?.callState == EchoCallState.connected));
         if (diag.phase == WebRtcConnectionPhase.connected &&
-            _callState != EchoCallState.connected) {
+            canPromoteToConnected) {
+          _stopCallFailureGraceTimer();
           _stopRingTimeout();
           _callState = EchoCallState.connected;
           _startCallDurationTimer();
@@ -322,13 +330,25 @@ class AppController extends ChangeNotifier {
         } else if (diag.phase == WebRtcConnectionPhase.failed) {
           final pairId = _activePair?.pairId;
           if (pairId != null) {
-            unawaited(_failActiveCall(pairId));
+            _callFailureGraceTimer ??= Timer(
+              const Duration(seconds: 15),
+              () {
+                _callFailureGraceTimer = null;
+                if (_callState.isActive &&
+                    _diagnostics.phase == WebRtcConnectionPhase.failed &&
+                    _activePair?.pairId == pairId) {
+                  unawaited(_failActiveCall(pairId));
+                }
+              },
+            );
           }
-        } else if (diag.phase == WebRtcConnectionPhase.reconnecting &&
-            _callState == EchoCallState.connected) {
-          _callState = EchoCallState.reconnecting;
-        } else if (diag.phase == WebRtcConnectionPhase.failed) {
-          _callState = EchoCallState.failed;
+        } else if (diag.phase == WebRtcConnectionPhase.connecting ||
+            diag.phase == WebRtcConnectionPhase.reconnecting) {
+          _stopCallFailureGraceTimer();
+          if (diag.phase == WebRtcConnectionPhase.reconnecting &&
+              _callState == EchoCallState.connected) {
+            _callState = EchoCallState.reconnecting;
+          }
         }
       }
       notifyListeners();
@@ -364,6 +384,7 @@ class AppController extends ChangeNotifier {
           (_) => refreshTurnStatus(),
         );
         _pairSub = _pairingService.watchActivePair(nextUser.uid).listen((pair) {
+          final previousPair = _activePair;
           _activePair = pair;
           _sessionSub?.cancel();
           _myConsentSub?.cancel();
@@ -415,6 +436,12 @@ class AppController extends ChangeNotifier {
                   _isCallMinimized = false;
                   _isCameraEnabled = call.callType == EchoCallType.video;
                   _startRingTimeout(pair.pairId);
+                }
+              } else if (call.callState == EchoCallState.connecting) {
+                if (_callState == EchoCallState.ringing ||
+                    _callState == EchoCallState.outgoing) {
+                  _stopRingTimeout();
+                  _callState = EchoCallState.connecting;
                 }
               } else if (call.callState == EchoCallState.busy ||
                   call.callState == EchoCallState.rejected ||
@@ -511,7 +538,7 @@ class AppController extends ChangeNotifier {
               notifyListeners();
             });
           } else {
-            _stopAllMediaOnUnpair();
+            _stopAllMediaOnUnpair(previousPair);
           }
           notifyListeners();
         });
@@ -1303,6 +1330,7 @@ class AppController extends ChangeNotifier {
         );
       }
 
+      _callStartedMedia = true;
       _callState = EchoCallState.outgoing;
       _isCallMinimized = false;
       _isCameraEnabled = isVideo;
@@ -1406,6 +1434,7 @@ class AppController extends ChangeNotifier {
       _diagnostics = _diagnostics.copyWith(backgroundServiceActive: bgOk);
 
       _stopRingTimeout();
+      _callStartedMedia = true;
       _callState = EchoCallState.connecting;
       _isCallMinimized = false;
       _isCameraEnabled = isVideo;
@@ -1513,6 +1542,11 @@ class AppController extends ChangeNotifier {
     _ringTimeoutTimer = null;
   }
 
+  void _stopCallFailureGraceTimer() {
+    _callFailureGraceTimer?.cancel();
+    _callFailureGraceTimer = null;
+  }
+
   Future<void> _failActiveCall(String pairId) async {
     _stopRingTimeout();
     await _cleanupLocalCallMedia();
@@ -1540,22 +1574,28 @@ class AppController extends ChangeNotifier {
   Future<void> _cleanupLocalCallMedia() async {
     _stopRingTimeout();
     _stopCallDurationTimer();
-    final sessionId = _activeSession?.sessionId ?? _activePair?.pairId;
-    if (_isSharing) {
-      _isSharing = false;
-      await _webRtcService.stopTransmitterSession(sessionId, stopReason: 'call_ended');
-    } else if (_isListening) {
-      _isListening = false;
-      _isTwoWayMicActive = false;
-      await _webRtcService.disconnectListener(sessionId);
-    } else {
-      await _webRtcService.disposeSession();
+    _stopCallFailureGraceTimer();
+    final shouldStopMedia = _callStartedMedia;
+    _callStartedMedia = false;
+    if (shouldStopMedia) {
+      final sessionId = _activeSession?.sessionId ?? _activePair?.pairId;
+      if (_isSharing) {
+        _isSharing = false;
+        await _webRtcService.stopTransmitterSession(sessionId,
+            stopReason: 'call_ended');
+      } else if (_isListening) {
+        _isListening = false;
+        _isTwoWayMicActive = false;
+        await _webRtcService.disconnectListener(sessionId);
+      } else {
+        await _webRtcService.disposeSession();
+      }
+      _isMyMicMuted = false;
+      _isLocalMuted = false;
+      await _platformAudioService.stopAudioSession();
+      _diagnostics = _diagnostics.copyWith(backgroundServiceActive: false);
     }
-    _isMyMicMuted = false;
-    _isLocalMuted = false;
     _isCameraEnabled = false;
-    await _platformAudioService.stopAudioSession();
-    _diagnostics = _diagnostics.copyWith(backgroundServiceActive: false);
   }
 
   Future<void> toggleCamera() async {
@@ -1688,12 +1728,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _stopAllMediaOnUnpair() async {
+  Future<void> _stopAllMediaOnUnpair([PairConnection? previousPair]) async {
     _isSharing = false;
     _isListening = false;
     _isLocalMuted = false;
+    _callStartedMedia = false;
     final u = _user;
-    final pair = _activePair;
+    final pair = previousPair ?? _activePair;
     if (u != null && pair != null) {
       unawaited(_partnerPingService.deleteAndroidPushToken(
         pairId: pair.pairId,
@@ -1728,6 +1769,7 @@ class AppController extends ChangeNotifier {
     _quotaTimer?.cancel();
     _callDurationTimer?.cancel();
     _ringTimeoutTimer?.cancel();
+    _callFailureGraceTimer?.cancel();
     _pingStatusTimer?.cancel();
     _authSub?.cancel();
     _pairSub?.cancel();

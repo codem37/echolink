@@ -278,10 +278,32 @@ class WebRtcAudioService {
             lastError: 'Partner disconnected.',
           ),
         );
+        // Send a fresh offer so a rejoining listener does not answer an already-stable connection.
+        try {
+          final freshOffer = await pc.createOffer(<String, dynamic>{
+            'iceRestart': true,
+            'offerToReceiveAudio': true,
+            'offerToReceiveVideo': includeVideo,
+          });
+          await pc.setLocalDescription(freshOffer);
+          lastAnswerSdp = null;
+          _remoteDescriptionSet = false;
+          await sessionRef.update(<String, dynamic>{
+            'offer': <String, dynamic>{
+              'sdp': freshOffer.sdp,
+              'type': freshOffer.type,
+            },
+            'answer': null,
+            'lastUpdatedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
       }
       final answerMap = data['answer'] as Map<String, dynamic>?;
       final answerSdp = answerMap?['sdp'] as String?;
-      if (answerMap != null && answerSdp != null && answerSdp != lastAnswerSdp) {
+      if (answerMap != null &&
+          answerSdp != null &&
+          answerSdp != lastAnswerSdp &&
+          pc.signalingState == RTCSignalingState.RTCSignalingStateHaveLocalOffer) {
         lastAnswerSdp = answerSdp;
         final answer = RTCSessionDescription(
           answerSdp,
