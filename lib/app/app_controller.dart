@@ -192,6 +192,9 @@ class AppController extends ChangeNotifier {
   bool get allowPartnerTones => _allowPartnerTones;
   bool get partnerAllowsTones => _partnerAllowsTones;
   String? get pingStatusMessage => _pingStatusMessage;
+  bool _notificationPermissionDeniedForTones = false;
+  bool get notificationPermissionDeniedForTones =>
+      _notificationPermissionDeniedForTones;
 
   bool get isPaired => _activePair != null && _activePair!.isActive;
 
@@ -393,6 +396,7 @@ class AppController extends ChangeNotifier {
       _allowPartnerTones = false;
       _partnerAllowsTones = false;
       _pingStatusMessage = null;
+      _notificationPermissionDeniedForTones = false;
       unawaited(_partnerPingService.stopListening());
 
       if (nextUser != null) {
@@ -425,6 +429,7 @@ class AppController extends ChangeNotifier {
           _allowPartnerTones = false;
           _partnerAllowsTones = false;
           _pingStatusMessage = null;
+          _notificationPermissionDeniedForTones = false;
           unawaited(_partnerPingService.stopListening());
           if (pair != null && pair.isActive) {
             final partnerUid = pair.partnerUidForUid(nextUser.uid);
@@ -565,7 +570,7 @@ class AppController extends ChangeNotifier {
                 notifyListeners();
               },
             ));
-            unawaited(_partnerPingService.registerAndroidPushToken(
+            unawaited(_partnerPingService.registerPushToken(
               pairId: pair.pairId,
               uid: nextUser.uid,
             ));
@@ -689,7 +694,7 @@ class AppController extends ChangeNotifier {
     final u = _user;
     final pair = _activePair;
     if (u != null && pair != null) {
-      await _partnerPingService.deleteAndroidPushToken(
+      await _partnerPingService.deletePushToken(
         pairId: pair.pairId,
         uid: u.uid,
       );
@@ -783,7 +788,7 @@ class AppController extends ChangeNotifier {
       final pair = _activePair;
       if (pair == null) return;
       if (u != null) {
-        await _partnerPingService.deleteAndroidPushToken(
+        await _partnerPingService.deletePushToken(
           pairId: pair.pairId,
           uid: u.uid,
         );
@@ -1748,12 +1753,25 @@ class AppController extends ChangeNotifier {
     final pair = _activePair;
     if (u == null || pair == null || !pair.isActive) return;
     _allowPartnerTones = enabled;
+    if (!enabled) {
+      _notificationPermissionDeniedForTones = false;
+    }
     notifyListeners();
     if (enabled) {
-      unawaited(ensurePingNotificationsInitialized());
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        unawaited(requestNotificationPermission());
+      await ensurePingNotificationsInitialized();
+      final granted = await requestNotificationPermission();
+      _notificationPermissionDeniedForTones = !granted;
+      if (!granted) {
+        _setPingStatus(
+          'Notifications are blocked. Open Settings to allow background partner tones.',
+        );
+      } else {
+        unawaited(_partnerPingService.registerPushToken(
+          pairId: pair.pairId,
+          uid: u.uid,
+        ));
       }
+      notifyListeners();
     }
     try {
       await _partnerPingService.setAllowPartnerTones(
@@ -1819,7 +1837,7 @@ class AppController extends ChangeNotifier {
     final u = _user;
     final pair = previousPair ?? _activePair;
     if (u != null && pair != null) {
-      unawaited(_partnerPingService.deleteAndroidPushToken(
+      unawaited(_partnerPingService.deletePushToken(
         pairId: pair.pairId,
         uid: u.uid,
       ));

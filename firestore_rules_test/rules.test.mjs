@@ -432,7 +432,7 @@ test('pingPrefs are owner-writable and pings enforce target opt-in, 5s cooldown,
   );
 });
 
-test('pushTokens are owner-writable and owner-deletable for Android', async () => {
+test('pushTokens are owner-writable and owner-deletable for Android and iOS', async () => {
   const dbA = testEnv.authenticatedContext('uid_a').firestore();
   const dbB = testEnv.authenticatedContext('uid_b').firestore();
 
@@ -440,6 +440,22 @@ test('pushTokens are owner-writable and owner-deletable for Android', async () =
     setDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a'), {
       token: 'fcm_token_abc',
       platform: 'android',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pushTokens', 'uid_b'), {
+      token: 'fcm_ios_token_xyz',
+      platform: 'ios',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a'), {
+      token: 'fcm_token_bad_platform',
+      platform: 'web',
       updatedAt: serverTimestamp(),
     }),
   );
@@ -454,6 +470,9 @@ test('pushTokens are owner-writable and owner-deletable for Android', async () =
 
   await assertSucceeds(
     deleteDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a')),
+  );
+  await assertSucceeds(
+    deleteDoc(doc(dbB, 'pairs', 'pair_active', 'pushTokens', 'uid_b')),
   );
 });
 

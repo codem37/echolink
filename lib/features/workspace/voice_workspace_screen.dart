@@ -484,10 +484,33 @@ class _SettingsTabContent extends StatelessWidget {
       children: [
         TactilePanel(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: TactileSwitchTile(
-            title: 'Allow partner tones',
-            value: controller.allowPartnerTones,
-            onChanged: controller.setAllowPartnerTones,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TactileSwitchTile(
+                title: 'Allow partner tones',
+                value: controller.allowPartnerTones,
+                onChanged: controller.setAllowPartnerTones,
+              ),
+              if (controller.notificationPermissionDeniedForTones) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Notifications are turned off. Enable notifications in Settings to receive partner tones when EchoLink is in the background or closed.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.danger,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: controller.openAppSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 18),
+                    label: const Text('Open Settings'),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(height: 12),

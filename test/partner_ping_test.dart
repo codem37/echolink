@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -192,4 +195,205 @@ void main() {
 
     expect(partnerPrefEvents, contains(true));
   });
+
+  test('PartnerPingService registers, refreshes, and deletes push tokens for Android and iOS (with APNs wait)', () async {
+    final fakeFs = FakeFirebaseFirestore();
+    final refreshCtrl = StreamController<String>.broadcast();
+    addTearDown(refreshCtrl.close);
+
+    // 1. Android token registration, refresh, and deletion
+    final androidService = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: PlatformAudioService(),
+      platformOverride: 'android',
+      ensureNotificationsInit: () async {},
+      getFcmToken: () async => 'fcm_android_1',
+      onTokenRefreshStream: refreshCtrl.stream,
+    );
+    await androidService.registerPushToken(pairId: 'pair_1', uid: 'uid_a');
+
+    var snap = await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pushTokens')
+        .doc('uid_a')
+        .get();
+    expect(snap.data()?['token'], 'fcm_android_1');
+    expect(snap.data()?['platform'], 'android');
+
+    refreshCtrl.add('fcm_android_2');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    snap = await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pushTokens')
+        .doc('uid_a')
+        .get();
+    expect(snap.data()?['token'], 'fcm_android_2');
+
+    await androidService.deletePushToken(pairId: 'pair_1', uid: 'uid_a');
+    snap = await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pushTokens')
+        .doc('uid_a')
+        .get();
+    expect(snap.exists, isFalse);
+
+    // 2. iOS waits for APNs token; skips if APNs is null, saves 'ios' once APNs is present
+    var fcmRequested = false;
+    final iosNoApns = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: PlatformAudioService(),
+      platformOverride: 'ios',
+      ensureNotificationsInit: () async {},
+      getApnsToken: () async => null,
+      getFcmToken: () async {
+        fcmRequested = true;
+        return 'fcm_ios_1';
+      },
+      onTokenRefreshStream: const Stream.empty(),
+    );
+    await iosNoApns.registerPushToken(pairId: 'pair_1', uid: 'uid_b');
+    expect(fcmRequested, isFalse);
+
+    final iosWithApns = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: PlatformAudioService(),
+      platformOverride: 'ios',
+      ensureNotificationsInit: () async {},
+      getApnsToken: () async => 'apns_hex_token',
+      getFcmToken: () async {
+        fcmRequested = true;
+        return 'fcm_ios_1';
+      },
+      onTokenRefreshStream: const Stream.empty(),
+    );
+    await iosWithApns.registerPushToken(pairId: 'pair_1', uid: 'uid_b');
+    expect(fcmRequested, isTrue);
+    final iosSnap = await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pushTokens')
+        .doc('uid_b')
+        .get();
+    expect(iosSnap.data()?['token'], 'fcm_ios_1');
+    expect(iosSnap.data()?['platform'], 'ios');
+  });
+
+  test('No duplicate alerts when Firestore ping arrives in foreground or background', () async {
+    final fakeFs = FakeFirebaseFirestore();
+    final audio = _CountingAudioService();
+    final service = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: audio,
+      platformOverride: 'ios',
+    );
+    addTearDown(service.stopListening);
+
+    var isForeground = true;
+    await service.startListening(
+      pairId: 'pair_1',
+      myUid: 'uid_a',
+      partnerUid: 'uid_b',
+      isAppForeground: () => isForeground,
+      onMyPrefChanged: (_) {},
+      onPartnerPrefChanged: (_) {},
+    );
+
+    final now = DateTime.now().toUtc();
+    const pingId = 'ping_no_dup_1';
+    await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pings')
+        .doc('uid_a')
+        .set({
+      'senderUid': 'uid_b',
+      'pingId': pingId,
+      'sentAt': Timestamp.fromDate(now),
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    // Same pingId arriving via FCM while in foreground must be deduplicated
+    expect(
+      sharedPingDeduplicator.shouldProcess(pingId: pingId, sentAt: now),
+      isFalse,
+    );
+    expect(audio.toneCount, 1);
+
+    // Background Firestore arrival must NOT play bundled tone locally (push handles it)
+    isForeground = false;
+    await fakeFs
+        .collection('pairs')
+        .doc('pair_1')
+        .collection('pings')
+        .doc('uid_a')
+        .set({
+      'senderUid': 'uid_b',
+      'pingId': 'ping_bg_1',
+      'sentAt': Timestamp.fromDate(now),
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(audio.toneCount, 1);
+  });
+
+  testWidgets('Denied notification permission shows warning and Open Settings button', (tester) async {
+    final controller = _DeniedNotificationPingController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: controller,
+        child: MaterialApp(
+          theme: AppTheme.theme,
+          home: const VoiceWorkspaceScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byWidgetPredicate((w) => w.runtimeType.toString() == 'TactileSwitch').first,
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Notifications are turned off'), findsOneWidget);
+    expect(find.text('Open Settings'), findsOneWidget);
+
+    await tester.tap(find.text('Open Settings'));
+    await tester.pump();
+    expect(controller.openedSettings, isTrue);
+  });
+}
+
+class _CountingAudioService extends PlatformAudioService {
+  int toneCount = 0;
+
+  @override
+  Future<void> playBundledTone() async {
+    toneCount++;
+  }
+}
+
+class _DeniedNotificationPingController extends _FakePingController {
+  bool denied = false;
+  bool openedSettings = false;
+
+  @override
+  bool get notificationPermissionDeniedForTones => denied;
+
+  @override
+  Future<void> setAllowPartnerTones(bool enabled) async {
+    _allow = enabled;
+    denied = enabled;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> openAppSettings() async {
+    openedSettings = true;
+  }
 }

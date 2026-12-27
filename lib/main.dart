@@ -27,7 +27,7 @@ Future<void> main() async {
         options: DefaultFirebaseOptions.currentPlatform,
       );
       firebaseConfigured = true;
-      if (!kIsWeb && Platform.isAndroid) {
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         FirebaseMessaging.onBackgroundMessage(
           echoLinkBackgroundMessagingHandler,
         );

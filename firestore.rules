@@ -256,7 +256,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Android FCM push tokens for background/closed tone delivery (owner-managed; deleted on unpair/sign-out).
+      // FCM push tokens (Android/iOS) for background/closed tone delivery (owner-managed; deleted on unpair/sign-out).
       match /pushTokens/{uid} {
         function parentPair() {
           return get(/databases/$(database)/documents/pairs/$(pairId)).data;
@@ -272,7 +272,7 @@ service cloud.firestore {
           && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt'])
           && request.resource.data.token is string
-          && request.resource.data.platform == 'android';
+          && request.resource.data.platform in ['android', 'ios'];
 
         allow delete: if isSignedIn()
           && isPairMember(parentPair())

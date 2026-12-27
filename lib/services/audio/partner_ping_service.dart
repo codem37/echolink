@@ -12,7 +12,7 @@ import '../../core/config/webrtc_config.dart';
 import '../../firebase_options.dart';
 import 'platform_audio_service.dart';
 
-const String _androidPingChannelId = 'echolink_partner_tone';
+const String _androidPingChannelId = 'echolink_partner_tone_v2';
 const String _androidPingChannelName = 'Partner Tone';
 
 /// In-memory + cross-handler deduplicator for incoming partner pings.
@@ -74,7 +74,7 @@ Future<void> ensurePingNotificationsInitialized() async {
         _androidPingChannelId,
         _androidPingChannelName,
         description: 'Short partner tone alerts',
-        importance: Importance.defaultImportance,
+        importance: Importance.high,
         sound: RawResourceAndroidNotificationSound('echolink_tone'),
         playSound: true,
       ),
@@ -100,7 +100,7 @@ Future<void> handleAndroidPingRemoteMessage(
   bool showNotification = true,
   Future<void> Function()? onForegroundTone,
 }) async {
-  if (kIsWeb || !Platform.isAndroid) return;
+  if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
   final data = message.data;
   if (data['type'] != 'partner_ping') return;
   final pingId = (data['pingId'] ?? '').toString();
@@ -116,9 +116,13 @@ Future<void> handleAndroidPingRemoteMessage(
     return;
   }
   if (!showNotification) {
+    // App open: play bundled tone once with no banner.
     if (onForegroundTone != null) {
       await onForegroundTone();
     }
+    return;
+  }
+  if (!Platform.isAndroid) {
     return;
   }
 
@@ -132,32 +136,46 @@ Future<void> handleAndroidPingRemoteMessage(
         _androidPingChannelId,
         _androidPingChannelName,
         channelDescription: 'Short partner tone alerts',
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
+        importance: Importance.high,
+        priority: Priority.high,
         sound: RawResourceAndroidNotificationSound('echolink_tone'),
         playSound: true,
-        timeoutAfter: 3000,
       ),
     ),
   );
 }
 
-/// Manages partner tone preferences, sending/receiving tones, and Android FCM tokens.
+/// Manages partner tone preferences, sending/receiving tones, and FCM tokens.
 class PartnerPingService {
   PartnerPingService({
     FirebaseFirestore? firestore,
     PlatformAudioService? platformAudioService,
     Future<String?> Function()? getFirebaseIdToken,
     String? workerBaseUrl,
+    String? platformOverride,
+    Future<String?> Function()? getFcmToken,
+    Future<String?> Function()? getApnsToken,
+    Stream<String>? onTokenRefreshStream,
+    Future<void> Function()? ensureNotificationsInit,
   })  : _firestore = firestore,
         _platformAudioService = platformAudioService ?? PlatformAudioService(),
         _getFirebaseIdToken = getFirebaseIdToken,
-        _workerBaseUrl = workerBaseUrl ?? _deriveWorkerBaseUrl();
+        _workerBaseUrl = workerBaseUrl ?? _deriveWorkerBaseUrl(),
+        _platformOverride = platformOverride,
+        _getFcmToken = getFcmToken,
+        _getApnsToken = getApnsToken,
+        _onTokenRefreshStream = onTokenRefreshStream,
+        _ensureNotificationsInit = ensureNotificationsInit;
 
   final FirebaseFirestore? _firestore;
   final PlatformAudioService _platformAudioService;
   final Future<String?> Function()? _getFirebaseIdToken;
   final String _workerBaseUrl;
+  final String? _platformOverride;
+  final Future<String?> Function()? _getFcmToken;
+  final Future<String?> Function()? _getApnsToken;
+  final Stream<String>? _onTokenRefreshStream;
+  final Future<void> Function()? _ensureNotificationsInit;
 
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _myPrefSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _partnerPrefSub;
@@ -247,28 +265,13 @@ class PartnerPingService {
           return;
         }
 
+        final plat = _resolvedPlatform();
         if (isAppForeground()) {
-          // App open: play bundled tone with no banner.
+          // App open: play bundled tone once with no banner.
           await _platformAudioService.playBundledTone();
-        } else if (!kIsWeb && Platform.isIOS) {
-          // Backgrounded but running iPhone: sound-only local notification (no title, body, badge).
-          await ensurePingNotificationsInitialized();
-          await _localNotifications.show(
-            pingId.hashCode & 0x7fffffff,
-            null,
-            null,
-            const NotificationDetails(
-              iOS: DarwinNotificationDetails(
-                presentAlert: false,
-                presentBadge: false,
-                presentSound: true,
-                sound: 'echolink_tone.wav',
-              ),
-            ),
-          );
-        } else if (!kIsWeb && Platform.isAndroid) {
-          // Backgrounded Android receives its audible alert via FCM + local
-          // notification; skip playing a second bundled tone from Firestore.
+        } else if (plat == 'android' || plat == 'ios') {
+          // Backgrounded/closed Android & iOS receive their audible alert via FCM/APNs push;
+          // skip playing a second local notification or bundled tone from Firestore.
           return;
         } else {
           await _platformAudioService.playBundledTone();
@@ -279,7 +282,18 @@ class PartnerPingService {
       },
     );
 
-    if (!kIsWeb && Platform.isAndroid) {
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      if (Platform.isIOS) {
+        unawaited(
+          FirebaseMessaging.instance
+              .setForegroundNotificationPresentationOptions(
+                alert: false,
+                badge: false,
+                sound: false,
+              )
+              .catchError((Object _) {}),
+        );
+      }
       _fgMessageSub = FirebaseMessaging.onMessage.listen((msg) {
         // Whichever path (FCM or Firestore) arrives first plays the tone once.
         unawaited(handleAndroidPingRemoteMessage(
@@ -409,33 +423,78 @@ class PartnerPingService {
     }
   }
 
-  Future<void> registerAndroidPushToken({
+  String? _resolvedPlatform() {
+    if (_platformOverride != null) return _platformOverride;
+    if (kIsWeb) return null;
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    return null;
+  }
+
+  Future<void> registerPushToken({
     required String pairId,
     required String uid,
   }) async {
-    if (kIsWeb || !Platform.isAndroid || _firestore == null) return;
+    final platform = _resolvedPlatform();
+    if (platform == null || _firestore == null) return;
     try {
-      await ensurePingNotificationsInitialized();
-      final messaging = FirebaseMessaging.instance;
-      final token = await messaging.getToken();
+      await (_ensureNotificationsInit?.call() ??
+          ensurePingNotificationsInitialized());
+      if (platform == 'ios') {
+        if (_getApnsToken != null) {
+          final apnsToken = await _getApnsToken();
+          if (apnsToken == null || apnsToken.isEmpty) return;
+        } else {
+          String? apnsToken;
+          for (var i = 0; i < 10; i++) {
+            apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+            if (apnsToken != null && apnsToken.isNotEmpty) break;
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+          }
+          if (apnsToken == null || apnsToken.isEmpty) return;
+        }
+      }
+
+      final token = _getFcmToken != null
+          ? await _getFcmToken()
+          : await FirebaseMessaging.instance.getToken();
       if (token != null && token.isNotEmpty) {
-        await _saveAndroidToken(pairId: pairId, uid: uid, token: token);
+        await _savePushToken(
+          pairId: pairId,
+          uid: uid,
+          token: token,
+          platform: platform,
+        );
       }
       await _tokenRefreshSub?.cancel();
-      _tokenRefreshSub = messaging.onTokenRefresh.listen((newToken) {
+      final refreshStream =
+          _onTokenRefreshStream ?? FirebaseMessaging.instance.onTokenRefresh;
+      _tokenRefreshSub = refreshStream.listen((newToken) {
         if (newToken.isNotEmpty) {
-          unawaited(_saveAndroidToken(pairId: pairId, uid: uid, token: newToken));
+          unawaited(_savePushToken(
+            pairId: pairId,
+            uid: uid,
+            token: newToken,
+            platform: platform,
+          ));
         }
       });
     } catch (_) {
-      // Non-fatal if Play Services / FCM unavailable on emulator.
+      // Non-fatal if Play Services / APNs / FCM unavailable.
     }
   }
 
-  Future<void> _saveAndroidToken({
+  Future<void> registerAndroidPushToken({
+    required String pairId,
+    required String uid,
+  }) =>
+      registerPushToken(pairId: pairId, uid: uid);
+
+  Future<void> _savePushToken({
     required String pairId,
     required String uid,
     required String token,
+    required String platform,
   }) async {
     await _firestore!
         .collection('pairs')
@@ -444,18 +503,19 @@ class PartnerPingService {
         .doc(uid)
         .set(<String, dynamic>{
       'token': token,
-      'platform': 'android',
+      'platform': platform,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
 
-  Future<void> deleteAndroidPushToken({
+  Future<void> deletePushToken({
     required String pairId,
     required String uid,
   }) async {
     await _tokenRefreshSub?.cancel();
     _tokenRefreshSub = null;
-    if (kIsWeb || !Platform.isAndroid || _firestore == null) return;
+    final platform = _resolvedPlatform();
+    if (platform == null || _firestore == null) return;
     try {
       await _firestore
           .collection('pairs')
@@ -467,4 +527,10 @@ class PartnerPingService {
       // Best-effort cleanup when pair is already revoked or offline.
     }
   }
+
+  Future<void> deleteAndroidPushToken({
+    required String pairId,
+    required String uid,
+  }) =>
+      deletePushToken(pairId: pairId, uid: uid);
 }

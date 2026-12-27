@@ -146,19 +146,19 @@ export async function handlePingRoute(params: {
     pingRateLimitMap.set(uid, now);
   }
 
-  // Fetch target Android FCM token
+  // Fetch target FCM token (Android or iOS)
   const tokenDoc = await fetchFirestoreDoc(
     env.FIREBASE_PROJECT_ID,
     `pairs/${encodeURIComponent(pairId)}/pushTokens/${encodeURIComponent(targetUid)}`,
     idToken,
   );
   if (!tokenDoc.ok) {
-    return json({ sent: false, reason: 'Target has no registered Android push token.' }, 200);
+    return json({ sent: false, reason: 'Target has no registered push token.' }, 200);
   }
   const fcmToken = tokenDoc.fields?.token?.stringValue ?? '';
   const platform = tokenDoc.fields?.platform?.stringValue ?? '';
-  if (!fcmToken || platform !== 'android') {
-    return json({ sent: false, reason: 'Target has no Android push token.' }, 200);
+  if (!fcmToken || (platform !== 'android' && platform !== 'ios')) {
+    return json({ sent: false, reason: 'Target has no supported push token.' }, 200);
   }
 
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
@@ -167,6 +167,48 @@ export async function handlePingRoute(params: {
 
   const accessToken = await getFcmAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
   const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;
+  const dataPayload = {
+    type: 'partner_ping',
+    pairId,
+    pingId,
+    senderUid: uid,
+    sentAtMs: String(sentAtMs),
+  };
+  const apnsExpiration = Math.floor(Date.now() / 1000) + 3600;
+  const fcmMessage: Record<string, unknown> = {
+    token: fcmToken,
+    notification: {
+      title: 'EchoLink',
+      body: 'Partner tone',
+    },
+    data: dataPayload,
+  };
+  if (platform === 'android') {
+    fcmMessage.android = {
+      priority: 'HIGH',
+      ttl: '3600s',
+      notification: {
+        channel_id: 'echolink_partner_tone_v2',
+        sound: 'echolink_tone',
+        tag: pingId,
+      },
+    };
+  } else {
+    fcmMessage.apns = {
+      headers: {
+        'apns-push-type': 'alert',
+        'apns-priority': '10',
+        'apns-collapse-id': pingId,
+        'apns-expiration': String(apnsExpiration),
+      },
+      payload: {
+        aps: {
+          sound: 'echolink_tone.wav',
+        },
+      },
+    };
+  }
+
   const fcmRes = await fetch(fcmUrl, {
     method: 'POST',
     headers: {
@@ -174,29 +216,33 @@ export async function handlePingRoute(params: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      message: {
-        token: fcmToken,
-        android: {
-          priority: 'HIGH',
-          ttl: '30s',
-        },
-        data: {
-          type: 'partner_ping',
-          pairId,
-          pingId,
-          senderUid: uid,
-          sentAtMs: String(sentAtMs),
-        },
-      },
+      message: fcmMessage,
     }),
   });
 
   if (!fcmRes.ok) {
     const errText = await fcmRes.text();
+    const isInvalidToken =
+      fcmRes.status === 404 ||
+      errText.includes('UNREGISTERED') ||
+      (fcmRes.status === 400 && errText.includes('INVALID_ARGUMENT'));
+    if (isInvalidToken) {
+      // Firestore rules only allow the token owner (uid == targetUid) to delete pushTokens/{uid},
+      // and FIREBASE_SERVICE_ACCOUNT_JSON only requests firebase.messaging scope.
+      return json(
+        {
+          sent: false,
+          invalidToken: true,
+          platform,
+          reason: `Target ${platform} push token is invalid or unregistered (${fcmRes.status}); cannot delete with current permissions.`,
+        },
+        200,
+      );
+    }
     return json({ error: `FCM send failed (${fcmRes.status}): ${errText.slice(0, 160)}` }, 502);
   }
 
-  return json({ sent: true, pingId });
+  return json({ sent: true, pingId, platform });
 }
 
 async function fetchFirestoreDoc(

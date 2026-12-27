@@ -189,13 +189,13 @@ class _FakePartnerPingService extends PartnerPingService {
   Future<void> stopListening() async {}
 
   @override
-  Future<void> registerAndroidPushToken({
+  Future<void> registerPushToken({
     required String pairId,
     required String uid,
   }) async {}
 
   @override
-  Future<void> deleteAndroidPushToken({
+  Future<void> deletePushToken({
     required String pairId,
     required String uid,
   }) async {

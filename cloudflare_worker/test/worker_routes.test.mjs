@@ -368,3 +368,162 @@ test('Bug 12: D1 migrations + deletion generation fence blocks stale uploads wit
     globalThis.fetch = origFetch;
   }
 });
+
+test('handlePingRoute sends Android and iOS FCM notification+data payloads and reports invalid tokens', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify'],
+    );
+    const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', keyPair.privateKey));
+    const pem = `-----BEGIN PRIVATE KEY-----\n${pkcs8.toString('base64')}\n-----END PRIVATE KEY-----`;
+    const serviceAccountJson = JSON.stringify({
+      client_email: 'fcm-test@echolink-test.iam.gserviceaccount.com',
+      private_key: pem,
+    });
+
+    const pairDoc = {
+      fields: {
+        status: { stringValue: 'active' },
+        transmitterUid: { stringValue: 'u_a' },
+        listenerUid: { stringValue: 'u_b' },
+        memberUids: { arrayValue: { values: [{ stringValue: 'u_a' }, { stringValue: 'u_b' }] } },
+      },
+    };
+
+    let targetPlatform = 'android';
+    let targetToken = 'android_tok_1';
+    let currentPingId = 'ping_android_1';
+    let fcmStatus = 200;
+    let fcmResponseBody = { name: 'projects/echolink-test/messages/1' };
+    let lastFcmBody = null;
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'oauth_tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (s.includes('fcm.googleapis.com/v1/projects/')) {
+        lastFcmBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify(fcmResponseBody), { status: fcmStatus });
+      }
+      if (s.endsWith('/pairs/pair_1')) return new Response(JSON.stringify(pairDoc), { status: 200 });
+      if (s.includes('/pingPrefs/u_b')) {
+        return new Response(JSON.stringify({ fields: { allowPartnerTones: { booleanValue: true } } }), { status: 200 });
+      }
+      if (s.includes('/pings/u_b')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              senderUid: { stringValue: 'u_a' },
+              pingId: { stringValue: currentPingId },
+              sentAt: { timestampValue: new Date().toISOString() },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (s.includes('/pushTokens/u_b')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              token: { stringValue: targetToken },
+              platform: { stringValue: targetPlatform },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const env = {
+      FIREBASE_PROJECT_ID: 'echolink-test',
+      FIREBASE_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+      TURN_QUOTA: makeMemoryDoNamespace(),
+    };
+
+    // 1. Android payload
+    const androidRes = await handlePingRoute({
+      request: new Request('https://worker.test/ping', {
+        method: 'POST',
+        body: JSON.stringify({ pairId: 'pair_1', targetUid: 'u_b', pingId: currentPingId }),
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok',
+      corsHeaders: {},
+    });
+    assert.equal(androidRes.status, 200);
+    const androidJson = await androidRes.json();
+    assert.equal(androidJson.sent, true);
+    assert.equal(androidJson.platform, 'android');
+    assert.deepEqual(lastFcmBody.message.notification, { title: 'EchoLink', body: 'Partner tone' });
+    assert.equal(lastFcmBody.message.android.priority, 'HIGH');
+    assert.equal(lastFcmBody.message.android.ttl, '3600s');
+    assert.equal(lastFcmBody.message.android.notification.channel_id, 'echolink_partner_tone_v2');
+    assert.equal(lastFcmBody.message.android.notification.sound, 'echolink_tone');
+    assert.equal(lastFcmBody.message.android.notification.tag, currentPingId);
+    assert.equal(lastFcmBody.message.apns, undefined);
+    assert.equal(lastFcmBody.message.data.pingId, currentPingId);
+
+    // 2. iOS payload (fresh DO namespace so 5s rate limit doesn't block)
+    env.TURN_QUOTA = makeMemoryDoNamespace();
+    targetPlatform = 'ios';
+    targetToken = 'ios_tok_1';
+    currentPingId = 'ping_ios_1';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const iosRes = await handlePingRoute({
+      request: new Request('https://worker.test/ping', {
+        method: 'POST',
+        body: JSON.stringify({ pairId: 'pair_1', targetUid: 'u_b', pingId: currentPingId }),
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok',
+      corsHeaders: {},
+    });
+    assert.equal(iosRes.status, 200);
+    const iosJson = await iosRes.json();
+    assert.equal(iosJson.sent, true);
+    assert.equal(iosJson.platform, 'ios');
+    assert.deepEqual(lastFcmBody.message.notification, { title: 'EchoLink', body: 'Partner tone' });
+    assert.equal(lastFcmBody.message.android, undefined);
+    assert.equal(lastFcmBody.message.apns.headers['apns-push-type'], 'alert');
+    assert.equal(lastFcmBody.message.apns.headers['apns-priority'], '10');
+    assert.equal(lastFcmBody.message.apns.headers['apns-collapse-id'], currentPingId);
+    const exp = Number(lastFcmBody.message.apns.headers['apns-expiration']);
+    assert.ok(exp >= nowSec + 3500 && exp <= nowSec + 3700);
+    assert.equal(lastFcmBody.message.apns.payload.aps.sound, 'echolink_tone.wav');
+    assert.equal(lastFcmBody.message.data.pingId, currentPingId);
+
+    // 3. Invalid/unregistered token is reported (cannot be deleted with caller permissions)
+    env.TURN_QUOTA = makeMemoryDoNamespace();
+    currentPingId = 'ping_ios_unreg';
+    fcmStatus = 404;
+    fcmResponseBody = { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } };
+    const unregRes = await handlePingRoute({
+      request: new Request('https://worker.test/ping', {
+        method: 'POST',
+        body: JSON.stringify({ pairId: 'pair_1', targetUid: 'u_b', pingId: currentPingId }),
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok',
+      corsHeaders: {},
+    });
+    assert.equal(unregRes.status, 200);
+    const unregJson = await unregRes.json();
+    assert.equal(unregJson.sent, false);
+    assert.equal(unregJson.invalidToken, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
