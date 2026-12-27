@@ -248,7 +248,7 @@ void main() {
       ChangeNotifierProvider<AppController>.value(
         value: controller,
         child: MaterialApp(
-          theme: AppTheme.darkTheme,
+          theme: AppTheme.theme,
           home: const Scaffold(
             body: SingleChildScrollView(
               child: ListenModePanel(),
@@ -295,9 +295,8 @@ void main() {
       ChangeNotifierProvider<AppController>.value(
         value: controller,
         child: MaterialApp(
-          theme: AppTheme.darkTheme,
+          theme: AppTheme.theme,
           home: const VoiceWorkspaceScreen(
-            initialMode: VoiceWorkspaceMode.listen,
             initialTabIndex: 1,
           ),
         ),

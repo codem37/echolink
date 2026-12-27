@@ -310,9 +310,7 @@ void main() {
         value: controller,
         child: MaterialApp(
           theme: ThemeData.dark(),
-          home: const VoiceWorkspaceScreen(
-            initialMode: VoiceWorkspaceMode.speak,
-          ),
+          home: const VoiceWorkspaceScreen(),
         ),
       ),
     );

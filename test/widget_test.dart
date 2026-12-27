@@ -433,9 +433,8 @@ void main() {
           child: ChangeNotifierProvider<AppController>.value(
             value: controller,
             child: MaterialApp(
-              theme: AppTheme.darkTheme,
+              theme: AppTheme.theme,
               home: const VoiceWorkspaceScreen(
-                initialMode: VoiceWorkspaceMode.speak,
                 initialTabIndex: 1,
               ),
             ),
@@ -490,10 +489,8 @@ void main() {
           child: ChangeNotifierProvider<AppController>.value(
             value: controller,
             child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: const VoiceWorkspaceScreen(
-                initialMode: VoiceWorkspaceMode.speak,
-              ),
+              theme: AppTheme.theme,
+              home: const VoiceWorkspaceScreen(),
             ),
           ),
         ),

@@ -324,7 +324,6 @@ void main() {
         child: MaterialApp(
           theme: ThemeData.dark(),
           home: const VoiceWorkspaceScreen(
-            initialMode: VoiceWorkspaceMode.speak,
             initialTabIndex: 2,
           ),
         ),
@@ -341,7 +340,6 @@ void main() {
         child: MaterialApp(
           theme: ThemeData.dark(),
           home: const VoiceWorkspaceScreen(
-            initialMode: VoiceWorkspaceMode.listen,
             initialTabIndex: 2,
           ),
         ),

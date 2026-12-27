@@ -132,10 +132,8 @@ void main() {
       ChangeNotifierProvider<AppController>.value(
         value: controller,
         child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: const VoiceWorkspaceScreen(
-            initialMode: VoiceWorkspaceMode.speak,
-          ),
+          theme: AppTheme.theme,
+          home: const VoiceWorkspaceScreen(),
         ),
       ),
     );
