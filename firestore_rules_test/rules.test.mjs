@@ -587,6 +587,52 @@ test('Normal pairing transaction with valid unused invite succeeds and mismatche
         status: 'active',
         inviteCode: 'GOOD1234',
       });
+      tx.set(doc(dbD, 'userActivePairs', 'uid_c'), { pairId: 'pair_good' });
+      tx.set(doc(dbD, 'userActivePairs', 'uid_d'), { pairId: 'pair_good' });
+    }),
+  );
+});
+
+test('Accepting an invite fails if its creator already has an active pair', async () => {
+  const dbC = testEnv.authenticatedContext('uid_c').firestore();
+  const dbE = testEnv.authenticatedContext('uid_e').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbC, 'pairInvites', 'BUSY1234'), {
+      inviteCode: 'BUSY1234',
+      creatorUid: 'uid_c',
+      creatorRole: 'transmitter',
+      used: false,
+      usedByUid: null,
+      pairId: null,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + 600_000)),
+    }),
+  );
+
+  // uid_c already has userActivePairs/uid_c from the previous test (or seed one)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'userActivePairs', 'uid_c'), {
+      pairId: 'pair_existing',
+    });
+  });
+
+  await assertFails(
+    runTransaction(dbE, async (tx) => {
+      tx.update(doc(dbE, 'pairInvites', 'BUSY1234'), {
+        used: true,
+        usedByUid: 'uid_e',
+        pairId: 'pair_second',
+      });
+      tx.set(doc(dbE, 'pairs', 'pair_second'), {
+        pairId: 'pair_second',
+        memberUids: ['uid_c', 'uid_e'],
+        transmitterUid: 'uid_c',
+        listenerUid: 'uid_e',
+        status: 'active',
+        inviteCode: 'BUSY1234',
+      });
+      tx.set(doc(dbE, 'userActivePairs', 'uid_c'), { pairId: 'pair_second' });
+      tx.set(doc(dbE, 'userActivePairs', 'uid_e'), { pairId: 'pair_second' });
     }),
   );
 });

@@ -55,7 +55,9 @@ class ListenModePanel extends StatelessWidget {
         const SizedBox(height: 12),
         TalkPrimaryControls(
           isLive: listening,
-          isEnabled: !controller.isBusy && (listening || partnerSharing),
+          isEnabled: !controller.isBusy &&
+              !controller.callState.isActive &&
+              (listening || partnerSharing),
           mainIcon: listening ? Icons.stop_rounded : Icons.headphones_rounded,
           mainLabel: listening ? 'Stop Listening' : 'Listen Live',
           onMainPressed: () {
@@ -66,7 +68,7 @@ class ListenModePanel extends StatelessWidget {
             }
           },
           isMuted: controller.isLocalMuted,
-          onMutePressed: controller.toggleLocalMute,
+          onMutePressed: listening ? controller.toggleLocalMute : null,
           muteIcon: Icons.volume_off_rounded,
           unmuteIcon: Icons.volume_up_rounded,
           muteTooltip: 'Mute playback',
@@ -84,9 +86,10 @@ class ListenModePanel extends StatelessWidget {
               TactileKey(
                 isPrimary: !talkingBack,
                 backgroundColor:
-                    talkingBack ? AppColors.danger : AppColors.accent,
-                foregroundColor: AppColors.background,
-                borderColor: talkingBack ? AppColors.danger : AppColors.accent,
+                    talkingBack ? AppColors.danger : AppColors.surfaceElevated,
+                foregroundColor:
+                    talkingBack ? Colors.white : AppColors.accent,
+                borderColor: talkingBack ? AppColors.danger : AppColors.border,
                 onPressed: controller.isBusy
                     ? null
                     : () {
@@ -111,10 +114,10 @@ class ListenModePanel extends StatelessWidget {
               if (talkingBack)
                 TactileKey(
                   foregroundColor: controller.isMyMicMuted
-                      ? AppColors.danger
+                      ? AppColors.dangerInk
                       : AppColors.textPrimary,
                   borderColor: controller.isMyMicMuted
-                      ? AppColors.danger
+                      ? AppColors.dangerInk
                       : AppColors.border,
                   onPressed: controller.toggleMyMicMute,
                   child: Row(

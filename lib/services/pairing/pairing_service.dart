@@ -21,6 +21,11 @@ abstract class PairingService {
     required AppUser accepter,
   });
   Future<void> unpair(String pairId);
+  Future<void> markLocationHistoryDeleted({
+    required String pairId,
+    required String deletedByUid,
+  });
+  Stream<DateTime?> watchLocationHistoryDeletedAt(String pairId);
 }
 
 class FirestorePairingService implements PairingService {
@@ -156,6 +161,23 @@ class FirestorePairingService implements PairingService {
           isCreatorTransmitter ? accepter.displayName : invite.creatorName;
       final now = DateTime.now();
 
+      final creatorLockRef =
+          _db.collection('userActivePairs').doc(invite.creatorUid);
+      final accepterLockRef =
+          _db.collection('userActivePairs').doc(accepter.uid);
+      final creatorLock = await tx.get(creatorLockRef);
+      if (creatorLock.exists) {
+        throw StateError(
+          'The invitation creator is already paired with someone else.',
+        );
+      }
+      final accepterLock = await tx.get(accepterLockRef);
+      if (accepterLock.exists) {
+        throw StateError(
+          'Your account is already paired. Unpair first before accepting a new invitation.',
+        );
+      }
+
       tx.update(inviteRef, {
         'used': true,
         'usedByUid': accepter.uid,
@@ -175,6 +197,9 @@ class FirestorePairingService implements PairingService {
         'createdAt': Timestamp.fromDate(now),
       });
 
+      tx.set(creatorLockRef, {'pairId': pairRef.id});
+      tx.set(accepterLockRef, {'pairId': pairRef.id});
+
       return PairConnection(
         pairId: pairRef.id,
         memberUids: [transmitterUid, listenerUid],
@@ -190,10 +215,48 @@ class FirestorePairingService implements PairingService {
 
   @override
   Future<void> unpair(String pairId) async {
-    await _db.collection('pairs').doc(pairId).update({
-      'status': 'revoked',
-      'revokedAt': FieldValue.serverTimestamp(),
+    final pairRef = _db.collection('pairs').doc(pairId);
+    await _db.runTransaction<void>((tx) async {
+      final snap = await tx.get(pairRef);
+      final data = snap.data();
+      tx.update(pairRef, {
+        'status': 'revoked',
+        'revokedAt': FieldValue.serverTimestamp(),
+      });
+      if (data != null) {
+        final members = List<String>.from(data['memberUids'] as List? ?? const []);
+        for (final uid in members) {
+          tx.delete(_db.collection('userActivePairs').doc(uid));
+        }
+      }
     });
+  }
+
+  @override
+  Future<void> markLocationHistoryDeleted({
+    required String pairId,
+    required String deletedByUid,
+  }) async {
+    await _db
+        .collection('pairs')
+        .doc(pairId)
+        .collection('locationControl')
+        .doc('state')
+        .set(<String, dynamic>{
+      'deletedAt': FieldValue.serverTimestamp(),
+      'deletedByUid': deletedByUid,
+    });
+  }
+
+  @override
+  Stream<DateTime?> watchLocationHistoryDeletedAt(String pairId) {
+    return _db
+        .collection('pairs')
+        .doc(pairId)
+        .collection('locationControl')
+        .doc('state')
+        .snapshots()
+        .map((snap) => (snap.data()?['deletedAt'] as Timestamp?)?.toDate());
   }
 
   PairInvite _inviteFromData(String code, Map<String, dynamic> data) {
@@ -316,4 +379,14 @@ class LocalPreviewPairingService implements PairingService {
     _activePair = null;
     _controller.add(null);
   }
+
+  @override
+  Future<void> markLocationHistoryDeleted({
+    required String pairId,
+    required String deletedByUid,
+  }) async {}
+
+  @override
+  Stream<DateTime?> watchLocationHistoryDeletedAt(String pairId) =>
+      const Stream<DateTime?>.empty();
 }

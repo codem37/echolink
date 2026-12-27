@@ -104,7 +104,12 @@ class _SharedMapViewState extends State<SharedMapView>
     final remoteCurrent = controller.remoteCurrentLocation;
     final localCurrent = controller.lastLocationRecord;
     final history = controller.remoteLocationHistory;
-    final activePoint = _selectedRecord ?? remoteCurrent ?? localCurrent;
+    final isTransmitter = pair != null &&
+        user != null &&
+        pair.roleForUid(user.uid) == PairRole.transmitter;
+    final ownPoint = localCurrent ?? (isTransmitter ? remoteCurrent : null);
+    final partnerPoint = isTransmitter ? null : remoteCurrent;
+    final activePoint = _selectedRecord ?? partnerPoint ?? ownPoint;
 
     final filteredHistory = _searchFilter.trim().isEmpty
         ? history
@@ -159,7 +164,7 @@ class _SharedMapViewState extends State<SharedMapView>
                       ],
                       const Icon(
                         Icons.map_rounded,
-                        color: AppColors.accent,
+                        color: AppColors.accentInk,
                         size: 20,
                       ),
                       const SizedBox(width: 8),
@@ -194,7 +199,7 @@ class _SharedMapViewState extends State<SharedMapView>
                       'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
                       style: AppColors.monoStyle(
                         fontSize: 12,
-                        color: AppColors.textSecondary,
+                        color: AppColors.metalMid,
                       ),
                     ),
                     if (controller.locationPermissionStatus != null) ...[
@@ -206,7 +211,7 @@ class _SharedMapViewState extends State<SharedMapView>
                           color: controller
                                   .locationPermissionStatus!.backgroundGranted
                               ? AppColors.success
-                              : AppColors.textSecondary,
+                              : AppColors.metalMid,
                         ),
                       ),
                     ],
@@ -216,7 +221,7 @@ class _SharedMapViewState extends State<SharedMapView>
                         'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
                         style: AppColors.monoStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: AppColors.metalMid,
                         ),
                       ),
                     ],
@@ -237,11 +242,13 @@ class _SharedMapViewState extends State<SharedMapView>
                       isPrimary: !controller.isLocationSharing,
                       backgroundColor: controller.isLocationSharing
                           ? AppColors.danger
+                          : AppColors.surfaceElevated,
+                      foregroundColor: controller.isLocationSharing
+                          ? Colors.white
                           : AppColors.accent,
-                      foregroundColor: AppColors.background,
                       borderColor: controller.isLocationSharing
                           ? AppColors.danger
-                          : AppColors.accent,
+                          : AppColors.border,
                       onPressed: controller.isBusy
                           ? null
                           : () {
@@ -362,7 +369,7 @@ class _SharedMapViewState extends State<SharedMapView>
                 children: [
                   const Icon(
                     Icons.location_disabled_rounded,
-                    color: AppColors.danger,
+                    color: AppColors.dangerInk,
                   ),
                   const SizedBox(width: 12),
                   const Expanded(
@@ -390,18 +397,18 @@ class _SharedMapViewState extends State<SharedMapView>
         ],
         if (controller.locationError != null) ...[
           TactilePanel(
-            borderColor: AppColors.danger,
+            borderColor: AppColors.dangerInk,
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                const Icon(Icons.gps_off_rounded, color: AppColors.danger),
+                const Icon(Icons.gps_off_rounded, color: AppColors.dangerInk),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     controller.locationError!,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: AppColors.danger,
+                      color: AppColors.dangerInk,
                     ),
                   ),
                 ),
@@ -412,18 +419,21 @@ class _SharedMapViewState extends State<SharedMapView>
         ],
         if (controller.mapLocationError != null) ...[
           TactilePanel(
-            borderColor: AppColors.danger,
+            borderColor: AppColors.dangerInk,
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                const Icon(Icons.error_outline_rounded, color: AppColors.danger),
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: AppColors.dangerInk,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     controller.mapLocationError!,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: AppColors.danger,
+                      color: AppColors.dangerInk,
                     ),
                   ),
                 ),
@@ -477,17 +487,17 @@ class _SharedMapViewState extends State<SharedMapView>
                         ),
                       MarkerLayer(
                         markers: [
-                          if (remoteCurrent != null)
+                          if (partnerPoint != null)
                             Marker(
                               point: LatLng(
-                                remoteCurrent.latitude,
-                                remoteCurrent.longitude,
+                                partnerPoint.latitude,
+                                partnerPoint.longitude,
                               ),
                               width: 96,
                               height: 58,
                               child: GestureDetector(
                                 onTap: () => setState(
-                                  () => _selectedRecord = remoteCurrent,
+                                  () => _selectedRecord = partnerPoint,
                                 ),
                                 child: _LabeledMapMarker(
                                   label: partnerName,
@@ -496,17 +506,17 @@ class _SharedMapViewState extends State<SharedMapView>
                                 ),
                               ),
                             ),
-                          if (localCurrent != null)
+                          if (ownPoint != null)
                             Marker(
                               point: LatLng(
-                                localCurrent.latitude,
-                                localCurrent.longitude,
+                                ownPoint.latitude,
+                                ownPoint.longitude,
                               ),
                               width: 96,
                               height: 58,
                               child: GestureDetector(
                                 onTap: () => setState(
-                                  () => _selectedRecord = localCurrent,
+                                  () => _selectedRecord = ownPoint,
                                 ),
                                 child: const _LabeledMapMarker(
                                   label: 'You',
@@ -583,7 +593,9 @@ class _SharedMapViewState extends State<SharedMapView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '$partnerName / Active Marker',
+                        (isTransmitter || identical(activePoint, ownPoint))
+                            ? 'Your location'
+                            : '$partnerName’s location',
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -596,14 +608,17 @@ class _SharedMapViewState extends State<SharedMapView>
                           children: [
                             Text(
                               'Coordinates: ${activePoint.latitude.toStringAsFixed(5)}, ${activePoint.longitude.toStringAsFixed(5)}',
-                              style: AppColors.monoStyle(fontSize: 13),
+                              style: AppColors.monoStyle(
+                                fontSize: 13,
+                                color: AppColors.onWell,
+                              ),
                             ),
                             const SizedBox(height: 4),
                             Text(
                               'Accuracy: ±${activePoint.accuracy.toStringAsFixed(1)} m · Recorded: ${_formatUtc(activePoint.recordedAt)}',
                               style: AppColors.monoStyle(
                                 fontSize: 11.5,
-                                color: AppColors.textSecondary,
+                                color: AppColors.metalMid,
                               ),
                             ),
                           ],
@@ -620,43 +635,15 @@ class _SharedMapViewState extends State<SharedMapView>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextField(
+                    style: const TextStyle(color: AppColors.onWell),
+                    cursorColor: AppColors.accent,
                     decoration: const InputDecoration(
                       hintText: 'Filter by coordinate or UTC timestamp...',
                       prefixIcon: Icon(Icons.search_rounded),
                     ),
                     onChanged: (v) => setState(() => _searchFilter = v),
                   ),
-                  const SizedBox(height: 8),
-                Text(
-                  'Last upload: ${_formatUtc(controller.lastLocationUploadedAt)} · Pending: ${controller.pendingLocationCount}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                if (controller.locationPermissionStatus != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Background location: ${controller.locationPermissionStatus!.backgroundGranted ? 'Granted' : 'Not granted'}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: controller.locationPermissionStatus!.backgroundGranted
-                          ? AppColors.success
-                          : AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-                if (controller.d1QuotaStatus != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'D1 quota: ${controller.d1QuotaStatus!.accountRowsWrittenToday}/${controller.d1QuotaStatus!.dailyWriteLimit} writes (${controller.d1QuotaStatus!.writeUsagePct.toStringAsFixed(1)}% · ${controller.d1QuotaStatus!.warningLevel})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   if (filteredHistory.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
@@ -678,7 +665,7 @@ class _SharedMapViewState extends State<SharedMapView>
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(
                             Icons.location_on_outlined,
-                            color: AppColors.accent,
+                            color: AppColors.accentInk,
                           ),
                           title: Text(
                             '${item.latitude.toStringAsFixed(5)}, ${item.longitude.toStringAsFixed(5)}',
@@ -759,7 +746,7 @@ class _LabeledMapMarker extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: AppColors.background.withValues(alpha: 0.92),
+            color: AppColors.surfaceElevated.withValues(alpha: 0.94),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(color: color),
           ),

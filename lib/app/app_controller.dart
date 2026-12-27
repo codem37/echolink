@@ -84,11 +84,15 @@ class AppController extends ChangeNotifier {
   StreamSubscription<UserMicrophoneConsent?>? _partnerConsentSub;
   StreamSubscription<List<MicrophoneSessionRequest>>? _micRequestsSub;
   StreamSubscription<CallSessionRecord?>? _callSub;
+  StreamSubscription<LiveAudioSession?>? _offerWaitSub;
+  StreamSubscription<DateTime?>? _locationControlSub;
   Timer? _quotaTimer;
   Timer? _callDurationTimer;
   Timer? _ringTimeoutTimer;
   Timer? _callFailureGraceTimer;
   bool _callStartedMedia = false;
+  bool _disposed = false;
+  DateTime? _lastHandledLocationDeletedAt;
 
   AppUser? _user;
   PairConnection? _activePair;
@@ -362,6 +366,11 @@ class AppController extends ChangeNotifier {
       _partnerConsentSub?.cancel();
       _micRequestsSub?.cancel();
       _callSub?.cancel();
+      _offerWaitSub?.cancel();
+      _offerWaitSub = null;
+      _locationControlSub?.cancel();
+      _locationControlSub = null;
+      _lastHandledLocationDeletedAt = null;
       _activePair = null;
       _activeSession = null;
       _activeCall = null;
@@ -391,6 +400,11 @@ class AppController extends ChangeNotifier {
           _partnerConsentSub?.cancel();
           _micRequestsSub?.cancel();
           _callSub?.cancel();
+          _offerWaitSub?.cancel();
+          _offerWaitSub = null;
+          _locationControlSub?.cancel();
+          _locationControlSub = null;
+          _lastHandledLocationDeletedAt = null;
           _activeSession = null;
           _activeCall = null;
           _callState = EchoCallState.idle;
@@ -442,6 +456,22 @@ class AppController extends ChangeNotifier {
                     _callState == EchoCallState.outgoing) {
                   _stopRingTimeout();
                   _callState = EchoCallState.connecting;
+                  if (pair.transmitterUid == nextUser.uid && !_isSharing) {
+                    unawaited(() async {
+                      try {
+                        await _webRtcService.startTransmitterSession(
+                          pair: pair,
+                          transmitterUid: nextUser.uid,
+                          forceRelay: _forceRelayMode,
+                          includeVideo: call.callType == EchoCallType.video,
+                        );
+                        _isSharing = true;
+                        notifyListeners();
+                      } catch (_) {
+                        await _failActiveCall(pair.pairId);
+                      }
+                    }());
+                  }
                 }
               } else if (call.callState == EchoCallState.busy ||
                   call.callState == EchoCallState.rejected ||
@@ -494,6 +524,21 @@ class AppController extends ChangeNotifier {
                   onChanged: notifyListeners,
                 ),
               );
+              _locationControlSub = _pairingService
+                  .watchLocationHistoryDeletedAt(pair.pairId)
+                  .listen((deletedAt) async {
+                if (deletedAt == null) return;
+                final last = _lastHandledLocationDeletedAt;
+                if (last != null && !deletedAt.isAfter(last)) return;
+                _lastHandledLocationDeletedAt = deletedAt;
+                if (isLocationSharing || pendingLocationCount > 0) {
+                  await stopLocationSharing();
+                  await _locationSyncService.clearLocalCache(pair.pairId);
+                  _infoMessage =
+                      'Partner deleted location history. Location sharing stopped and local queue cleared.';
+                  notifyListeners();
+                }
+              });
             }
             unawaited(_partnerPingService.startListening(
               pairId: pair.pairId,
@@ -811,6 +856,10 @@ class AppController extends ChangeNotifier {
               'Could not delete server location history.',
         );
       }
+      await _pairingService.markLocationHistoryDeleted(
+        pairId: pair.pairId,
+        deletedByUid: u.uid,
+      );
       _infoMessage = 'Location history and current location deleted.';
       _remoteCurrentLocation = null;
       _remoteLocationHistory = const [];
@@ -1355,16 +1404,15 @@ class AppController extends ChangeNotifier {
             _platformAudioService.setNativeAudioRoute(_audioOutputRoute.name));
 
         if (pair.transmitterUid == u.uid) {
-          await _webRtcService.startTransmitterSession(
-            pair: pair,
-            transmitterUid: u.uid,
-            forceRelay: _forceRelayMode,
-            includeVideo: isVideo,
-          );
-          _isSharing = true;
+          // Wait until callee accepts (call transitions to connecting) before publishing mic/camera.
         } else {
           // Wait for Person A's offer once Person A accepts.
-          _waitForOfferAndJoinCall(pair: pair, uid: u.uid, includeVideo: isVideo);
+          _waitForOfferAndJoinCall(
+            pair: pair,
+            uid: u.uid,
+            includeVideo: isVideo,
+            callCreatedAt: created.createdAt,
+          );
         }
       } catch (_) {
         await _failActiveCall(pair.pairId);
@@ -1378,15 +1426,23 @@ class AppController extends ChangeNotifier {
     required PairConnection pair,
     required String uid,
     required bool includeVideo,
+    DateTime? callCreatedAt,
   }) {
-    StreamSubscription<LiveAudioSession?>? sub;
-    sub = _webRtcService.watchPairSession(pair.pairId).listen((session) async {
+    _offerWaitSub?.cancel();
+    _offerWaitSub = _webRtcService.watchPairSession(pair.pairId).listen((session) async {
       if (!_callState.isActive) {
-        await sub?.cancel();
+        await _offerWaitSub?.cancel();
+        _offerWaitSub = null;
         return;
       }
       if (session != null && session.isActive) {
-        await sub?.cancel();
+        if (callCreatedAt != null &&
+            session.createdAt
+                .isBefore(callCreatedAt.subtract(const Duration(seconds: 5)))) {
+          return;
+        }
+        await _offerWaitSub?.cancel();
+        _offerWaitSub = null;
         await _webRtcService.joinAsListener(
           session: session,
           listenerUid: uid,
@@ -1475,6 +1531,7 @@ class AppController extends ChangeNotifier {
               pair: pair,
               uid: u.uid,
               includeVideo: isVideo,
+              callCreatedAt: call.createdAt,
             );
           }
         }
@@ -1575,6 +1632,8 @@ class AppController extends ChangeNotifier {
     _stopRingTimeout();
     _stopCallDurationTimer();
     _stopCallFailureGraceTimer();
+    await _offerWaitSub?.cancel();
+    _offerWaitSub = null;
     final shouldStopMedia = _callStartedMedia;
     _callStartedMedia = false;
     if (shouldStopMedia) {
@@ -1733,6 +1792,10 @@ class AppController extends ChangeNotifier {
     _isListening = false;
     _isLocalMuted = false;
     _callStartedMedia = false;
+    await _offerWaitSub?.cancel();
+    _offerWaitSub = null;
+    await _locationControlSub?.cancel();
+    _locationControlSub = null;
     final u = _user;
     final pair = previousPair ?? _activePair;
     if (u != null && pair != null) {
@@ -1765,7 +1828,14 @@ class AppController extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _quotaTimer?.cancel();
     _callDurationTimer?.cancel();
     _ringTimeoutTimer?.cancel();
@@ -1778,6 +1848,8 @@ class AppController extends ChangeNotifier {
     _myConsentSub?.cancel();
     _partnerConsentSub?.cancel();
     _micRequestsSub?.cancel();
+    _offerWaitSub?.cancel();
+    _locationControlSub?.cancel();
     _diagSub?.cancel();
     _webRtcService.disposeSession();
     super.dispose();

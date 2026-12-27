@@ -47,7 +47,7 @@ class SpeakModePanel extends StatelessWidget {
         const SizedBox(height: 12),
         TalkPrimaryControls(
           isLive: sharing,
-          isEnabled: !controller.isBusy,
+          isEnabled: !controller.isBusy && !controller.callState.isActive,
           mainIcon: sharing ? Icons.stop_rounded : Icons.mic_rounded,
           mainLabel: sharing ? 'Stop Sharing' : 'Start Sharing',
           onMainPressed: () {
@@ -58,7 +58,7 @@ class SpeakModePanel extends StatelessWidget {
             }
           },
           isMuted: controller.isMyMicMuted,
-          onMutePressed: controller.toggleMyMicMute,
+          onMutePressed: sharing ? controller.toggleMyMicMute : null,
           speakerOn: controller.speakerphoneOn,
           onSpeakerPressed: controller.toggleSpeakerphone,
         ),

@@ -1,0 +1,608 @@
+import 'dart:async';
+
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+import 'package:echolink/app/app_controller.dart';
+import 'package:echolink/core/theme/app_theme.dart';
+import 'package:echolink/features/location/local_location_database.dart';
+import 'package:echolink/features/location/location_model.dart';
+import 'package:echolink/features/location/location_repository.dart';
+import 'package:echolink/features/location/location_service.dart';
+import 'package:echolink/features/location/location_sync_service.dart';
+import 'package:echolink/features/workspace/listen_mode_panel.dart';
+import 'package:echolink/features/workspace/shared_map_view.dart';
+import 'package:echolink/features/workspace/speak_mode_panel.dart';
+import 'package:echolink/models/app_user.dart';
+import 'package:echolink/models/pairing_models.dart';
+import 'package:echolink/models/session_models.dart';
+import 'package:echolink/services/audio/microphone_consent_service.dart';
+import 'package:echolink/services/audio/partner_ping_service.dart';
+import 'package:echolink/services/audio/platform_audio_service.dart';
+import 'package:echolink/services/authentication/auth_service.dart';
+import 'package:echolink/services/calls/call_signaling_service.dart';
+import 'package:echolink/services/pairing/pairing_service.dart';
+import 'package:echolink/services/webrtc/turn_credential_service.dart';
+import 'package:echolink/services/webrtc/webrtc_audio_service.dart';
+
+class _FakeAuthService extends LocalPreviewAuthService {
+  final _ctrl = StreamController<AppUser?>.broadcast();
+  AppUser? _current;
+
+  @override
+  AppUser? get currentUser => _current;
+
+  @override
+  Stream<AppUser?> get authStateChanges => _ctrl.stream;
+
+  void emitUser(AppUser? u) {
+    _current = u;
+    _ctrl.add(u);
+  }
+
+  Future<void> dispose() => _ctrl.close();
+}
+
+class _FakePairingService extends FirestorePairingService {
+  _FakePairingService(FakeFirebaseFirestore firestore)
+      : super(firestore: firestore);
+
+  final _ctrl = StreamController<PairConnection?>.broadcast();
+
+  @override
+  Stream<PairConnection?> watchActivePair(String uid) => _ctrl.stream;
+
+  void emitPair(PairConnection? pair) => _ctrl.add(pair);
+
+  Future<void> dispose() => _ctrl.close();
+}
+
+class _FakeWebRtcService extends WebRtcAudioService {
+  _FakeWebRtcService() : super(turnCredentialService: TurnCredentialService());
+
+  final _diagCtrl = StreamController<ConnectionDiagnostics>.broadcast();
+  final _sessionCtrl = StreamController<LiveAudioSession?>.broadcast();
+  int startTransmitterCalls = 0;
+  int joinAsListenerCalls = 0;
+  int sessionWatchers = 0;
+
+  @override
+  Stream<ConnectionDiagnostics> get diagnosticsStream => _diagCtrl.stream;
+
+  @override
+  Stream<LiveAudioSession?> watchPairSession(String pairId) {
+    sessionWatchers++;
+    return _sessionCtrl.stream;
+  }
+
+  void emitSession(LiveAudioSession? s) => _sessionCtrl.add(s);
+
+  @override
+  Future<String> startTransmitterSession({
+    required PairConnection pair,
+    required String transmitterUid,
+    bool forceRelay = false,
+    bool includeVideo = false,
+  }) async {
+    startTransmitterCalls++;
+    return pair.pairId;
+  }
+
+  @override
+  Future<void> joinAsListener({
+    required LiveAudioSession session,
+    required String listenerUid,
+    bool forceRelay = false,
+    bool sendLocalAudio = false,
+    bool includeVideo = false,
+  }) async {
+    joinAsListenerCalls++;
+  }
+
+  @override
+  Future<void> stopTransmitterSession(
+    String? sessionId, {
+    String? stopReason,
+  }) async {}
+
+  @override
+  Future<void> disconnectListener(String? sessionId) async {}
+
+  @override
+  Future<void> disposeSession() async {}
+
+  Future<void> dispose() async {
+    await _diagCtrl.close();
+    await _sessionCtrl.close();
+  }
+}
+
+class _FakePlatformAudio extends PlatformAudioService {
+  @override
+  Future<EchoPermissionStatus> checkPermissions() async =>
+      const EchoPermissionStatus(
+        microphoneGranted: true,
+        notificationsGranted: true,
+        bluetoothGranted: true,
+        cameraGranted: true,
+      );
+
+  @override
+  Future<bool> requestMicrophonePermission() async => true;
+
+  @override
+  Future<bool> requestCameraPermission() async => true;
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  Future<bool> isExternalCallActive() async => false;
+
+  @override
+  Future<bool> startVoiceForegroundSession({
+    required String partnerName,
+    required bool includeMicrophone,
+    required bool includeMediaPlayback,
+    String callType = 'voice',
+    bool isMuted = false,
+  }) async =>
+      true;
+
+  @override
+  Future<void> stopAudioSession() async {}
+}
+
+class _FakeLocationSyncService extends LocationSyncService {
+  _FakeLocationSyncService()
+      : super(
+          locationService: LocationService(),
+          localDb: LocalLocationDatabase(),
+          repository: LocationRepository(
+            baseUrlOverride: 'https://example.com',
+          ),
+        );
+
+  bool sharing = false;
+  int stopCalls = 0;
+  final List<String> clearedPairIds = [];
+
+  @override
+  bool get isTracking => sharing;
+
+  @override
+  Future<void> syncNativeState({
+    required String pairId,
+    required Future<String?> Function() getIdToken,
+    void Function()? onChanged,
+  }) async {}
+
+  @override
+  Future<void> stopTracking() async {
+    sharing = false;
+    stopCalls++;
+  }
+
+  @override
+  Future<void> clearLocalCache(String pairId) async {
+    clearedPairIds.add(pairId);
+  }
+
+  @override
+  Future<bool> deleteAllPairLocationData({
+    required String pairId,
+    required Future<String?> Function() getIdToken,
+  }) async =>
+      true;
+}
+
+class _FakePartnerPingService extends PartnerPingService {
+  _FakePartnerPingService({required super.firestore});
+
+  @override
+  Future<void> startListening({
+    required String pairId,
+    required String myUid,
+    required String partnerUid,
+    required bool Function() isAppForeground,
+    required void Function(bool enabled) onMyPrefChanged,
+    required void Function(bool enabled) onPartnerPrefChanged,
+  }) async {}
+
+  @override
+  Future<void> stopListening() async {}
+
+  @override
+  Future<void> registerAndroidPushToken({
+    required String pairId,
+    required String uid,
+  }) async {}
+
+  @override
+  Future<void> deleteAndroidPushToken({
+    required String pairId,
+    required String uid,
+  }) async {}
+}
+
+Future<void> _pump() => Future<void>.delayed(const Duration(milliseconds: 25));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const userA = AppUser(
+    uid: 'uid-a',
+    email: 'a@example.com',
+    displayName: 'Alice',
+  );
+  const userB = AppUser(
+    uid: 'uid-b',
+    email: 'b@example.com',
+    displayName: 'Bob',
+  );
+  final pair = PairConnection(
+    pairId: 'pair-1',
+    transmitterUid: 'uid-a',
+    transmitterName: 'Alice',
+    listenerUid: 'uid-b',
+    listenerName: 'Bob',
+    memberUids: const ['uid-a', 'uid-b'],
+    createdAt: DateTime(2026, 1, 1),
+    status: 'active',
+  );
+
+  test('Bug 7: _waitForOfferAndJoinCall ignores stale sessions and cancels on call end',
+      () async {
+    final fs = FakeFirebaseFirestore();
+    final auth = _FakeAuthService();
+    final pairing = _FakePairingService(fs);
+    final webrtc = _FakeWebRtcService();
+    final audio = _FakePlatformAudio();
+    final loc = _FakeLocationSyncService();
+    final ping = _FakePartnerPingService(firestore: fs);
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    final ctrl = AppController(
+      authService: auth,
+      pairingService: pairing,
+      webRtcService: webrtc,
+      platformAudioService: audio,
+      locationSyncService: loc,
+      callSignalingService: calls,
+      partnerPingService: ping,
+      microphoneConsentService: FirestoreMicrophoneConsentService(firestore: fs),
+      firebaseConfigured: true,
+    );
+
+    // Listener starts a voice call
+    auth.emitUser(userB);
+    await _pump();
+    pairing.emitPair(pair);
+    await _pump();
+
+    await ctrl.startVoiceCall();
+    await _pump();
+
+    // Emit a stale session created 2 minutes BEFORE the call
+    webrtc.emitSession(
+      LiveAudioSession(
+        sessionId: 'pair-1',
+        pairId: 'pair-1',
+        transmitterUid: 'uid-a',
+        listenerUid: 'uid-b',
+        status: SessionStatus.sharing,
+        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      ),
+    );
+    await _pump();
+
+    expect(webrtc.joinAsListenerCalls, 0);
+
+    await ctrl.endActiveCall();
+    await _pump();
+
+    ctrl.dispose();
+    await webrtc.dispose();
+    await pairing.dispose();
+    await auth.dispose();
+  });
+
+  testWidgets('Bug 8: Start/Stop Sharing and Listen Live are disabled during active call',
+      (tester) async {
+    final fs = FakeFirebaseFirestore();
+    final auth = _FakeAuthService();
+    final pairing = _FakePairingService(fs);
+    final webrtc = _FakeWebRtcService();
+    final audio = _FakePlatformAudio();
+    final loc = _FakeLocationSyncService();
+    final ping = _FakePartnerPingService(firestore: fs);
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    final ctrl = AppController(
+      authService: auth,
+      pairingService: pairing,
+      webRtcService: webrtc,
+      platformAudioService: audio,
+      locationSyncService: loc,
+      callSignalingService: calls,
+      partnerPingService: ping,
+      microphoneConsentService: FirestoreMicrophoneConsentService(firestore: fs),
+      firebaseConfigured: true,
+    );
+
+    await tester.runAsync(() async {
+      auth.emitUser(userA);
+      await _pump();
+      pairing.emitPair(pair);
+      await _pump();
+      await ctrl.startVoiceCall();
+      await _pump();
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: ctrl,
+        child: MaterialApp(
+          theme: AppTheme.theme,
+          home: const Scaffold(body: SpeakModePanel()),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final beforeTap = webrtc.startTransmitterCalls;
+    await tester.tap(find.text('Start Sharing'));
+    await tester.pump();
+    expect(webrtc.startTransmitterCalls, beforeTap);
+
+    // Also verify ListenModePanel disables Listen Live while call is active
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: ctrl,
+        child: MaterialApp(
+          theme: AppTheme.theme,
+          home: const Scaffold(body: ListenModePanel()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Listen Live'));
+    await tester.pump();
+    expect(ctrl.isListening, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await ctrl.endActiveCall();
+      await _pump();
+      ctrl.dispose();
+      await webrtc.dispose();
+      await pairing.dispose();
+      await auth.dispose();
+    });
+  });
+
+  test('Bug 9: calling sharer does not publish mic audio before callee accepts',
+      () async {
+    final fs = FakeFirebaseFirestore();
+    final auth = _FakeAuthService();
+    final pairing = _FakePairingService(fs);
+    final webrtc = _FakeWebRtcService();
+    final audio = _FakePlatformAudio();
+    final loc = _FakeLocationSyncService();
+    final ping = _FakePartnerPingService(firestore: fs);
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    final ctrl = AppController(
+      authService: auth,
+      pairingService: pairing,
+      webRtcService: webrtc,
+      platformAudioService: audio,
+      locationSyncService: loc,
+      callSignalingService: calls,
+      partnerPingService: ping,
+      microphoneConsentService: FirestoreMicrophoneConsentService(firestore: fs),
+      firebaseConfigured: true,
+    );
+
+    auth.emitUser(userA);
+    await _pump();
+    pairing.emitPair(pair);
+    await _pump();
+    await ctrl.startVoiceCall();
+    await _pump();
+
+    expect(ctrl.callState, EchoCallState.ringing);
+    expect(webrtc.startTransmitterCalls, 0);
+    expect(ctrl.isSharing, isFalse);
+
+    // Callee accepts -> call transitions to connecting
+    await calls.updateCallState(
+      pairId: pair.pairId,
+      callState: EchoCallState.connecting,
+    );
+    await _pump();
+
+    expect(webrtc.startTransmitterCalls, 1);
+    expect(ctrl.isSharing, isTrue);
+
+    ctrl.dispose();
+    await webrtc.dispose();
+    await pairing.dispose();
+    await auth.dispose();
+  });
+
+  testWidgets('Bug 11: SharedMapView does not draw Person A location under partner name',
+      (tester) async {
+    final fs = FakeFirebaseFirestore();
+    final auth = _FakeAuthService();
+    final pairing = _FakePairingService(fs);
+    final webrtc = _FakeWebRtcService();
+    final audio = _FakePlatformAudio();
+    final loc = _FakeLocationSyncService();
+    final ping = _FakePartnerPingService(firestore: fs);
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    final ctrl = _MapTestController(
+      authService: auth,
+      pairingService: pairing,
+      webRtcService: webrtc,
+      platformAudioService: audio,
+      locationSyncService: loc,
+      callSignalingService: calls,
+      partnerPingService: ping,
+      fs: fs,
+    );
+
+    await tester.runAsync(() async {
+      auth.emitUser(userA);
+      await _pump();
+      pairing.emitPair(pair);
+      await _pump();
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppController>.value(
+        value: ctrl,
+        child: MaterialApp(
+          theme: AppTheme.theme,
+          home: const Scaffold(body: SingleChildScrollView(child: SharedMapView())),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Person A is transmitter; remoteCurrentLocation is Person A's own cloud-synced point.
+    // It must NOT be labeled as Bob (partnerName)!
+    expect(find.text('Bob'), findsNothing);
+
+    await tester.runAsync(() async {
+      ctrl.dispose();
+      await webrtc.dispose();
+      await pairing.dispose();
+      await auth.dispose();
+    });
+  });
+
+  test('Bug 12: listener deleting history stops sharer location sharing and clears local queue',
+      () async {
+    final fs = FakeFirebaseFirestore();
+    final auth = _FakeAuthService();
+    final pairing = _FakePairingService(fs);
+    final webrtc = _FakeWebRtcService();
+    final audio = _FakePlatformAudio();
+    final loc = _FakeLocationSyncService();
+    final ping = _FakePartnerPingService(firestore: fs);
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    final ctrl = AppController(
+      authService: auth,
+      pairingService: pairing,
+      webRtcService: webrtc,
+      platformAudioService: audio,
+      locationSyncService: loc,
+      callSignalingService: calls,
+      partnerPingService: ping,
+      microphoneConsentService: FirestoreMicrophoneConsentService(firestore: fs),
+      firebaseConfigured: true,
+    );
+
+    auth.emitUser(userA);
+    await _pump();
+    pairing.emitPair(pair);
+    await _pump();
+
+    loc.sharing = true;
+    expect(ctrl.isLocationSharing, isTrue);
+
+    // Listener marks location history deleted
+    await pairing.markLocationHistoryDeleted(
+      pairId: pair.pairId,
+      deletedByUid: 'uid-b',
+    );
+    await _pump();
+
+    expect(loc.stopCalls, greaterThanOrEqualTo(1));
+    expect(loc.clearedPairIds, contains('pair-1'));
+
+    ctrl.dispose();
+    await webrtc.dispose();
+    await pairing.dispose();
+    await auth.dispose();
+  });
+
+  test('Bug 13 client: acceptInvite fails if creator already has an active pair',
+      () async {
+    final fs = FakeFirebaseFirestore();
+    final service = FirestorePairingService(firestore: fs);
+
+    const userC = AppUser(uid: 'uid-c', email: 'c@e.com', displayName: 'C');
+    final inv1 = await service.createInvite(
+      creator: userA,
+      creatorRole: PairRole.transmitter,
+    );
+    final inv2 = await service.createInvite(
+      creator: userA,
+      creatorRole: PairRole.transmitter,
+    );
+
+    await service.acceptInvite(inviteCode: inv1.inviteCode, accepter: userB);
+
+    await expectLater(
+      () => service.acceptInvite(inviteCode: inv2.inviteCode, accepter: userC),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('Bug 14: simultaneous startCall rejects second call instead of overwriting',
+      () async {
+    final fs = FakeFirebaseFirestore();
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    await calls.startCall(
+      pairId: 'pair-1',
+      callerUid: 'uid-a',
+      calleeUid: 'uid-b',
+      callType: EchoCallType.voice,
+    );
+
+    await expectLater(
+      () => calls.startCall(
+        pairId: 'pair-1',
+        callerUid: 'uid-b',
+        calleeUid: 'uid-a',
+        callType: EchoCallType.video,
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
+}
+
+class _MapTestController extends AppController {
+  _MapTestController({
+    required super.authService,
+    required super.pairingService,
+    required super.webRtcService,
+    required super.platformAudioService,
+    required super.locationSyncService,
+    required super.callSignalingService,
+    required super.partnerPingService,
+    required FakeFirebaseFirestore fs,
+  }) : super(
+          microphoneConsentService: FirestoreMicrophoneConsentService(firestore: fs),
+          firebaseConfigured: true,
+        );
+
+  @override
+  LocationRecord? get remoteCurrentLocation => LocationRecord(
+        id: 'loc-1',
+        pairId: 'pair-1',
+        transmitterUserId: 'uid-a',
+        latitude: 12.9716,
+        longitude: 77.5946,
+        accuracy: 5.0,
+        recordedAt: DateTime(2026, 1, 1),
+      );
+}

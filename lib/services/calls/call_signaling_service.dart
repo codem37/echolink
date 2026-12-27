@@ -70,16 +70,30 @@ class FirestoreCallSignalingService implements CallSignalingService {
   }) async {
     final now = DateTime.now();
     final callId = 'call_${now.microsecondsSinceEpoch}';
-    await _callDoc(pairId).set(<String, dynamic>{
-      'callId': callId,
-      'pairId': pairId,
-      'callerUid': callerUid,
-      'calleeUid': calleeUid,
-      'callType': callType.name,
-      'callState': EchoCallState.ringing.name,
-      'createdAt': FieldValue.serverTimestamp(),
-      'connectedAt': null,
-      'updatedAt': FieldValue.serverTimestamp(),
+    final docRef = _callDoc(pairId);
+    await _db.runTransaction<void>((tx) async {
+      final existing = await tx.get(docRef);
+      if (existing.exists && existing.data() != null) {
+        final stateStr = existing.data()!['callState'] as String? ?? 'idle';
+        final state = EchoCallState.values.firstWhere(
+          (e) => e.name == stateStr,
+          orElse: () => EchoCallState.idle,
+        );
+        if (state.isActive) {
+          throw StateError('A call is already in progress.');
+        }
+      }
+      tx.set(docRef, <String, dynamic>{
+        'callId': callId,
+        'pairId': pairId,
+        'callerUid': callerUid,
+        'calleeUid': calleeUid,
+        'callType': callType.name,
+        'callState': EchoCallState.ringing.name,
+        'createdAt': FieldValue.serverTimestamp(),
+        'connectedAt': null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     });
     return CallSessionRecord(
       callId: callId,
