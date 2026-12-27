@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { handleLocationRoute } from '../.test-dist/location_routes.js';
 import { handlePingRoute } from '../.test-dist/ping_routes.js';
@@ -206,38 +209,35 @@ test('prunePingMaps removes expired pingClaims and pingLastMs entries (> 5 minut
   assert.equal('fresh_uid' in last, true);
 });
 
-test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 410 HISTORY_DELETED', async () => {
+test('Bug 12: D1 migrations + deletion generation fence blocks stale uploads with 410 regardless of phone clock', async () => {
   const origFetch = globalThis.fetch;
   try {
-    let deletedAt = null;
-    const inserted = [];
-    const fakeDb = {
+    // Build a real SQLite DB strictly from the numbered D1 migration files.
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec(readFileSync(resolve('migrations/0001_init_location.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve('migrations/0002_location_control.sql'), 'utf8'));
+
+    const wrapStmt = (sql, bound = []) => ({
+      bind(...args) {
+        return wrapStmt(sql, args);
+      },
+      async run() {
+        const res = sqlite.prepare(sql).run(...bound);
+        return { meta: { rows_written: Number(res.changes ?? 0), changes: Number(res.changes ?? 0) } };
+      },
+      async first() {
+        const row = sqlite.prepare(sql).get(...bound);
+        return row ?? null;
+      },
+      async all() {
+        const rows = sqlite.prepare(sql).all(...bound);
+        return { results: rows, meta: { rows_read: rows.length } };
+      },
+    });
+
+    const d1 = {
       prepare(sql) {
-        return {
-          _args: [],
-          bind(...args) {
-            this._args = args;
-            return this;
-          },
-          async run() {
-            if (sql.includes('INSERT OR REPLACE INTO location_control')) {
-              deletedAt = this._args[1];
-            }
-            if (sql.includes('INSERT OR IGNORE INTO location_history')) {
-              inserted.push(this._args[0]);
-            }
-            return { meta: { rows_written: 1 } };
-          },
-          async first() {
-            if (sql.includes('FROM location_control')) {
-              return deletedAt ? { deleted_at: deletedAt } : null;
-            }
-            return null;
-          },
-          async all() {
-            return { results: [], meta: { rows_read: 0 } };
-          },
-        };
+        return wrapStmt(sql);
       },
       async batch(stmts) {
         const out = [];
@@ -262,11 +262,25 @@ test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 4
     };
 
     const env = {
-      LOCATION_DB: fakeDb,
+      LOCATION_DB: d1,
       FIREBASE_PROJECT_ID: 'echolink-test',
     };
 
-    // Listener deletes history
+    // 1. Initial control state has deletedGeneration = 0
+    const ctrl0 = await handleLocationRoute({
+      request: new Request('https://worker.test/location/control?pairId=pair_1', {
+        method: 'GET',
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok_a',
+      corsHeaders: {},
+    });
+    assert.equal(ctrl0.status, 200);
+    const ctrl0Body = await ctrl0.json();
+    assert.equal(ctrl0Body.deletedGeneration, 0);
+
+    // 2. Listener deletes history -> deletedGeneration becomes 1
     const delRes = await handleLocationRoute({
       request: new Request('https://worker.test/location/history?pairId=pair_1', {
         method: 'DELETE',
@@ -277,24 +291,24 @@ test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 4
       corsHeaders: {},
     });
     assert.equal(delRes.status, 200);
-    assert.ok(deletedAt);
+    const delBody = await delRes.json();
+    assert.equal(delBody.deletedGeneration, 1);
 
-    // Swiped-away Android service from before delete tries to upload queued/new points -> 410
-    const beforeDeleteIso = new Date(Date.parse(deletedAt) - 5000).toISOString();
-    const afterDeleteIso = new Date(Date.parse(deletedAt) + 5000).toISOString();
+    // 3. Stale sharer (sessionGeneration=0, even with a future phone clock!) -> 410 HISTORY_DELETED
+    const futurePhoneClock = new Date(Date.now() + 86_400_000).toISOString();
     const staleUpload = await handleLocationRoute({
       request: new Request('https://worker.test/location/batch', {
         method: 'POST',
         body: JSON.stringify({
           pairId: 'pair_1',
-          sessionStartedAt: beforeDeleteIso,
+          sessionGeneration: 0,
           records: [
             {
-              id: 'pt_1',
+              id: 'pt_stale',
               latitude: 12.9716,
               longitude: 77.5946,
               accuracy: 5,
-              recordedAt: afterDeleteIso,
+              recordedAt: futurePhoneClock,
             },
           ],
         }),
@@ -305,29 +319,37 @@ test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 4
       corsHeaders: {},
     });
     assert.equal(staleUpload.status, 410);
-    assert.equal(inserted.length, 0);
+    const countAfterStale = sqlite
+      .prepare('SELECT COUNT(*) AS c FROM location_history')
+      .get();
+    assert.equal(countAfterStale.c, 0);
 
-    // New explicit Share Location session after delete -> 200
+    // 4. New sharing session fetches generation=1 -> upload succeeds (200)
+    const ctrl1 = await handleLocationRoute({
+      request: new Request('https://worker.test/location/control?pairId=pair_1', {
+        method: 'GET',
+      }),
+      env,
+      uid: 'u_a',
+      idToken: 'tok_a',
+      corsHeaders: {},
+    });
+    const ctrl1Body = await ctrl1.json();
+    assert.equal(ctrl1Body.deletedGeneration, 1);
+
     const freshUpload = await handleLocationRoute({
       request: new Request('https://worker.test/location/batch', {
         method: 'POST',
         body: JSON.stringify({
           pairId: 'pair_1',
-          sessionStartedAt: afterDeleteIso,
+          sessionGeneration: ctrl1Body.deletedGeneration,
           records: [
-            {
-              id: 'pt_old',
-              latitude: 12.9716,
-              longitude: 77.5946,
-              accuracy: 5,
-              recordedAt: beforeDeleteIso,
-            },
             {
               id: 'pt_new',
               latitude: 12.9716,
               longitude: 77.5946,
               accuracy: 5,
-              recordedAt: afterDeleteIso,
+              recordedAt: new Date().toISOString(),
             },
           ],
         }),
@@ -338,7 +360,10 @@ test('Bug 12: DELETE /location/history blocks stale queued/active uploads with 4
       corsHeaders: {},
     });
     assert.equal(freshUpload.status, 200);
-    assert.deepEqual(inserted, ['pt_new']);
+    const countAfterFresh = sqlite
+      .prepare('SELECT COUNT(*) AS c FROM location_history')
+      .get();
+    assert.equal(countAfterFresh.c, 1);
   } finally {
     globalThis.fetch = origFetch;
   }

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -599,6 +602,193 @@ void main() {
     );
     expect(replacement.callType, EchoCallType.video);
   });
+
+  test('Bug 14: live connected call with screen locked (30 min old updatedAt) is NOT treated as stale', () async {
+    final fs = FakeFirebaseFirestore();
+    final calls = FirestoreCallSignalingService(firestore: fs);
+
+    await calls.startCall(
+      pairId: 'pair-1',
+      callerUid: 'uid-a',
+      calleeUid: 'uid-b',
+      callType: EchoCallType.voice,
+    );
+    await calls.updateCallState(
+      pairId: 'pair-1',
+      callState: EchoCallState.connected,
+    );
+
+    final thirtyMinAgo = DateTime.now().subtract(const Duration(minutes: 30));
+    await fs
+        .collection('pairs')
+        .doc('pair-1')
+        .collection('calls')
+        .doc('current')
+        .update(<String, dynamic>{
+      'updatedAt': thirtyMinAgo,
+    });
+
+    await expectLater(
+      () => calls.startCall(
+        pairId: 'pair-1',
+        callerUid: 'uid-b',
+        calleeUid: 'uid-a',
+        callType: EchoCallType.voice,
+      ),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('Bug 12: LocationSyncService stops tracking and clears local queue on HTTP 410', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const connChannel = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    const connStreamChannel =
+        MethodChannel('dev.fluttercommunity.plus/connectivity_status');
+    messenger.setMockMethodCallHandler(connChannel, (call) async => ['wifi']);
+    messenger.setMockMethodCallHandler(connStreamChannel, (call) async => null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(connChannel, null);
+      messenger.setMockMethodCallHandler(connStreamChannel, null);
+    });
+
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      int? receivedSessionGen;
+      server.listen((req) async {
+        final body = await utf8.decoder.bind(req).join();
+        if (req.uri.path == '/location/control' && req.method == 'GET') {
+          req.response.statusCode = 200;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({'pairId': 'pair-1', 'deletedGeneration': 2}));
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/location/batch' && req.method == 'POST') {
+          final decoded = jsonDecode(body) as Map<String, dynamic>;
+          receivedSessionGen = (decoded['sessionGeneration'] as num?)?.toInt();
+          req.response.statusCode = 410;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({
+            'error': 'Location history was deleted by listener.',
+            'code': 'HISTORY_DELETED',
+          }));
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      final localDb = _TestInMemoryLocationDb();
+      final repo = LocationRepository(
+        baseUrlOverride: 'http://127.0.0.1:${server.port}',
+      );
+      final locService = _TestStubLocationService();
+      final syncService = LocationSyncService(
+        localDb: localDb,
+        repository: repo,
+        locationService: locService,
+      );
+      addTearDown(syncService.stopTracking);
+
+      await syncService.startTracking(
+        pairId: 'pair-1',
+        transmitterUserId: 'uid-a',
+        getIdToken: () async => 'fake-token',
+      );
+      expect(syncService.isTracking, isTrue);
+
+      await syncService.handleCapturedRecord(
+        record: LocationRecord(
+          id: 'rec-1',
+          pairId: 'pair-1',
+          transmitterUserId: 'uid-a',
+          latitude: 12.9716,
+          longitude: 77.5946,
+          accuracy: 5.0,
+          recordedAt: DateTime.now().toUtc(),
+        ),
+        getIdToken: () async => 'fake-token',
+      );
+
+      expect(receivedSessionGen, 2);
+      expect(syncService.isTracking, isFalse);
+      expect(await localDb.countPending('pair-1'), 0);
+      expect(syncService.lastError, contains('deleted'));
+    }, _PassthroughHttpOverrides());
+  });
+}
+
+class _PassthroughHttpOverrides extends HttpOverrides {}
+
+class _TestInMemoryLocationDb extends LocalLocationDatabase {
+  final Map<String, LocationRecord> _rows = {};
+
+  @override
+  Future<bool> insertIfNew(LocationRecord record) async {
+    if (!record.isValid || _rows.containsKey(record.id)) return false;
+    _rows[record.id] = record;
+    return true;
+  }
+
+  @override
+  Future<List<LocationRecord>> getPendingBatch({
+    required String pairId,
+    int limit = 50,
+  }) async {
+    return _rows.values
+        .where((r) => r.pairId == pairId && r.syncStatus == LocationSyncStatus.pending)
+        .take(limit)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> markSynced(List<String> ids) async {
+    for (final id in ids) {
+      final r = _rows[id];
+      if (r != null) {
+        _rows[id] = r.copyWith(syncStatus: LocationSyncStatus.synced);
+      }
+    }
+  }
+
+  @override
+  Future<int> countPending(String pairId) async {
+    return _rows.values
+        .where((r) => r.pairId == pairId && r.syncStatus == LocationSyncStatus.pending)
+        .length;
+  }
+
+  @override
+  Future<void> deletePairRecords(String pairId) async {
+    _rows.removeWhere((_, r) => r.pairId == pairId);
+  }
+}
+
+class _TestStubLocationService extends LocationService {
+  bool _running = false;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  void start({
+    required String pairId,
+    required String transmitterUserId,
+    required void Function(LocationRecord record) onRecord,
+    void Function(Object error)? onError,
+  }) {
+    _running = true;
+  }
+
+  @override
+  void stop() {
+    _running = false;
+  }
 }
 
 class _MapTestController extends AppController {

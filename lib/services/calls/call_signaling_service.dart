@@ -88,7 +88,7 @@ class FirestoreCallSignalingService implements CallSignalingService {
                   state == EchoCallState.incoming ||
                   state == EchoCallState.connecting)
               ? const Duration(seconds: 90)
-              : const Duration(minutes: 3);
+              : const Duration(hours: 2);
           final isStale =
               updatedAt != null && now.difference(updatedAt) > maxStale;
           if (!isStale) {

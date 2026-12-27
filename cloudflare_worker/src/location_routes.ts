@@ -19,7 +19,7 @@ import {
   deletePairLocationData,
   getAccountD1QuotaSnapshot,
   getCurrentAndRecentHistory,
-  getPairDeletedAt,
+  getPairDeletedGeneration,
   insertLocationHistoryBatch,
   isValidCoordinate,
   type D1QuotaConfig,
@@ -150,21 +150,24 @@ export async function handleLocationRoute(params: {
       return json({ error: 'Invalid GPS coordinate payload.' }, 400);
     }
 
-    const deletedAt = await getPairDeletedAt(env.LOCATION_DB, pairId);
-    const sessionStartedAt =
-      typeof bodyData.sessionStartedAt === 'string'
-        ? bodyData.sessionStartedAt
+    const deletedGeneration = await getPairDeletedGeneration(
+      env.LOCATION_DB,
+      pairId,
+    );
+    const sessionGeneration =
+      typeof bodyData.sessionGeneration === 'number' &&
+      Number.isFinite(bodyData.sessionGeneration)
+        ? bodyData.sessionGeneration
         : null;
     if (
-      deletedAt &&
-      ((sessionStartedAt && sessionStartedAt <= deletedAt) ||
-        point.recordedAt <= deletedAt)
+      deletedGeneration > 0 &&
+      (sessionGeneration === null || sessionGeneration < deletedGeneration)
     ) {
       return json(
         {
           error: 'Location history was deleted by listener.',
           code: 'HISTORY_DELETED',
-          deletedAt,
+          deletedGeneration,
         },
         410,
       );
@@ -228,24 +231,24 @@ export async function handleLocationRoute(params: {
       return json({ error: 'No valid GPS coordinates in batch.' }, 400);
     }
 
-    const deletedAt = await getPairDeletedAt(env.LOCATION_DB, pairId);
-    const sessionStartedAt =
-      typeof bodyData.sessionStartedAt === 'string'
-        ? bodyData.sessionStartedAt
+    const deletedGeneration = await getPairDeletedGeneration(
+      env.LOCATION_DB,
+      pairId,
+    );
+    const sessionGeneration =
+      typeof bodyData.sessionGeneration === 'number' &&
+      Number.isFinite(bodyData.sessionGeneration)
+        ? bodyData.sessionGeneration
         : null;
-    const filteredPoints = deletedAt
-      ? validPoints.filter((p) => p.recordedAt > deletedAt)
-      : validPoints;
     if (
-      deletedAt &&
-      ((sessionStartedAt && sessionStartedAt <= deletedAt) ||
-        filteredPoints.length === 0)
+      deletedGeneration > 0 &&
+      (sessionGeneration === null || sessionGeneration < deletedGeneration)
     ) {
       return json(
         {
           error: 'Location history was deleted by listener.',
           code: 'HISTORY_DELETED',
-          deletedAt,
+          deletedGeneration,
         },
         410,
       );
@@ -269,8 +272,17 @@ export async function handleLocationRoute(params: {
       );
     }
 
-    const result = await insertLocationHistoryBatch(env.LOCATION_DB, filteredPoints);
+    const result = await insertLocationHistoryBatch(env.LOCATION_DB, validPoints);
     return json({ ok: true, ...result, quota });
+  }
+
+  // GET /location/control -> Returns server-issued deletion generation for upload fencing
+  if (path === '/location/control' && request.method === 'GET') {
+    const deletedGeneration = await getPairDeletedGeneration(
+      env.LOCATION_DB,
+      pairId,
+    );
+    return json({ pairId, deletedGeneration });
   }
 
   // GET /location/current or GET /location/history -> Authorized pair members

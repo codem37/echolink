@@ -47,6 +47,7 @@ class LocationSyncService {
   String? _activePairId;
   String? _activeTransmitterUserId;
   Future<String?> Function()? _activeGetIdToken;
+  int? _sessionGeneration;
 
   bool get isTracking => _nativeSharingActive || _locationService.isRunning;
   bool get isOnline => _isOnline;
@@ -190,6 +191,10 @@ class LocationSyncService {
     final initial = await connectivity.checkConnectivity();
     _isOnline = !initial.contains(ConnectivityResult.none);
 
+    _sessionGeneration = await _repository.fetchDeletionGeneration(
+      pairId: pairId,
+      getIdToken: getIdToken,
+    );
     var nativeHandled = false;
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
@@ -201,6 +206,7 @@ class LocationSyncService {
             'transmitterUserId': transmitterUserId,
             'workerBaseUrl': _repository.baseUrl,
             'idToken': idToken,
+            'sessionGeneration': _sessionGeneration ?? 0,
           },
         );
         nativeHandled = started == true;
@@ -293,11 +299,17 @@ class LocationSyncService {
         pairId: record.pairId,
         records: [record],
         getIdToken: getIdToken,
+        sessionGeneration: _sessionGeneration,
       );
       if (res.quota != null) {
         _d1Quota = res.quota;
       }
-      if (res.ok) {
+      if (res.historyDeleted) {
+        _lastError = res.error ?? 'Location history was deleted; sharing stopped.';
+        await stopTracking();
+        await clearLocalCache(record.pairId);
+        _onChanged?.call();
+      } else if (res.ok) {
         _lastError = null;
         _lastUploadedAt = DateTime.now().toUtc();
         await _localDb.markSynced([record.id]);
@@ -328,9 +340,17 @@ class LocationSyncService {
           pairId: pairId,
           records: batch,
           getIdToken: getIdToken,
+          sessionGeneration: _sessionGeneration,
         );
         if (res.quota != null) {
           _d1Quota = res.quota;
+        }
+        if (res.historyDeleted) {
+          _lastError =
+              res.error ?? 'Location history was deleted; sharing stopped.';
+          await stopTracking();
+          await clearLocalCache(pairId);
+          break;
         }
         if (!res.ok) {
           _lastError = res.error ?? 'Batch sync deferred; pending records preserved.';
@@ -351,6 +371,7 @@ class LocationSyncService {
 
   Future<void> stopTracking() async {
     _nativeSharingActive = false;
+    _sessionGeneration = null;
     _locationService.stop();
     _batchTimer?.cancel();
     _batchTimer = null;

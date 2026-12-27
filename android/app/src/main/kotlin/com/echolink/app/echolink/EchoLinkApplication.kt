@@ -296,6 +296,7 @@ class EchoLinkApplication : Application() {
                         val transmitterUserId = call.argument<String>("transmitterUserId") ?: ""
                         val workerBaseUrl = call.argument<String>("workerBaseUrl") ?: ""
                         val idToken = call.argument<String>("idToken") ?: ""
+                        val sessionGeneration = (call.argument<Number>("sessionGeneration"))?.toInt() ?: 0
                         Log.i("EchoLinkLocation", "Application invoking EchoLinkLocationService.start(pairId=$pairId)")
                         try {
                             EchoLinkLocationService.start(
@@ -304,6 +305,7 @@ class EchoLinkApplication : Application() {
                                 transmitterUserId = transmitterUserId,
                                 workerBaseUrl = workerBaseUrl,
                                 idToken = idToken,
+                                sessionGeneration = sessionGeneration,
                             )
                             result.success(true)
                         } catch (e: Exception) {

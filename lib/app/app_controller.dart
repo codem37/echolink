@@ -289,6 +289,16 @@ class AppController extends ChangeNotifier {
         _webRtcService.resumeVideoFromBackground();
       }
       if (state == 'foreground' &&
+          _callState.isActive &&
+          _activePair != null) {
+        unawaited(
+          _callSignalingService.updateCallState(
+            pairId: _activePair!.pairId,
+            callState: _callState,
+          ),
+        );
+      }
+      if (state == 'foreground' &&
           (_isSharing || _isListening) &&
           _callState != EchoCallState.held &&
           _diagnostics.audioInterrupted) {

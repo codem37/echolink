@@ -32,10 +32,42 @@ class LocationRepository {
 
   bool get isConfigured => _baseUrl.isNotEmpty;
 
+  Future<int?> fetchDeletionGeneration({
+    required String pairId,
+    required Future<String?> Function() getIdToken,
+  }) async {
+    if (!isConfigured || pairId.isEmpty) return null;
+    final token = await getIdToken();
+    if (token == null || token.isEmpty) return null;
+    final uri = Uri.parse(
+      '$_baseUrl/location/control?pairId=${Uri.encodeQueryComponent(pairId)}',
+    );
+    final client = (_httpClientFactory?.call() ?? HttpClient())
+      ..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final gen = decoded['deletedGeneration'];
+        if (gen is num) return gen.toInt();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<bool> pushCurrentLocation({
     required LocationRecord record,
     required Future<String?> Function() getIdToken,
     bool sharingEnabled = true,
+    int? sessionGeneration,
   }) async {
     if (!isConfigured) return false;
     final token = await getIdToken();
@@ -51,6 +83,7 @@ class LocationRepository {
         jsonEncode({
           ...record.toApiJson(),
           'sharingEnabled': sharingEnabled,
+          if (sessionGeneration != null) 'sessionGeneration': sessionGeneration,
         }),
       );
       final res = await req.close().timeout(const Duration(seconds: 8));
@@ -63,17 +96,23 @@ class LocationRepository {
     }
   }
 
-  Future<({bool ok, D1QuotaStatus? quota, String? error})> uploadHistoryBatch({
+  Future<({bool ok, bool historyDeleted, D1QuotaStatus? quota, String? error})> uploadHistoryBatch({
     required String pairId,
     required List<LocationRecord> records,
     required Future<String?> Function() getIdToken,
+    int? sessionGeneration,
   }) async {
     if (!isConfigured || records.isEmpty) {
-      return (ok: false, quota: null, error: 'Not configured or empty batch');
+      return (
+        ok: false,
+        historyDeleted: false,
+        quota: null,
+        error: 'Not configured or empty batch',
+      );
     }
     final token = await getIdToken();
     if (token == null || token.isEmpty) {
-      return (ok: false, quota: null, error: 'Not signed in');
+      return (ok: false, historyDeleted: false, quota: null, error: 'Not signed in');
     }
 
     final client = (_httpClientFactory?.call() ?? HttpClient())
@@ -85,6 +124,7 @@ class LocationRepository {
       req.write(
         jsonEncode({
           'pairId': pairId,
+          if (sessionGeneration != null) 'sessionGeneration': sessionGeneration,
           'records': records.map((r) => r.toApiJson()).toList(growable: false),
         }),
       );
@@ -102,10 +142,11 @@ class LocationRepository {
         error = decoded['error'] as String?;
       } catch (_) {}
 
+      final historyDeleted = res.statusCode == 410;
       final ok = res.statusCode >= 200 && res.statusCode < 300;
-      return (ok: ok, quota: quota, error: error);
+      return (ok: ok, historyDeleted: historyDeleted, quota: quota, error: error);
     } catch (e) {
-      return (ok: false, quota: null, error: e.toString());
+      return (ok: false, historyDeleted: false, quota: null, error: e.toString());
     } finally {
       client.close(force: true);
     }

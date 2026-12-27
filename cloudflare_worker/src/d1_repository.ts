@@ -400,45 +400,35 @@ export async function getCurrentAndRecentHistory(
   };
 }
 
-export async function ensureLocationControlTable(db: D1Database): Promise<void> {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS location_control (
-        pair_id TEXT PRIMARY KEY,
-        deleted_at TEXT NOT NULL
-      )`,
-    )
-    .run();
-}
-
-export async function getPairDeletedAt(
+export async function getPairDeletedGeneration(
   db: D1Database,
   pairId: string,
-): Promise<string | null> {
-  try {
-    await ensureLocationControlTable(db);
-    const row = await db
-      .prepare(`SELECT deleted_at FROM location_control WHERE pair_id = ? LIMIT 1`)
-      .bind(pairId)
-      .first<{ deleted_at?: string }>();
-    return typeof row?.deleted_at === 'string' ? row.deleted_at : null;
-  } catch {
-    return null;
-  }
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `SELECT deleted_generation FROM location_control WHERE pair_id = ? LIMIT 1`,
+    )
+    .bind(pairId)
+    .first<{ deleted_generation?: number }>();
+  const gen = Number(row?.deleted_generation ?? 0);
+  return Number.isFinite(gen) && gen > 0 ? gen : 0;
 }
 
 export async function deletePairLocationData(
   db: D1Database,
   pairId: string,
-): Promise<{ rowsWritten: number; deletedAt: string }> {
-  await ensureLocationControlTable(db);
+): Promise<{ rowsWritten: number; deletedGeneration: number }> {
   const deletedAt = new Date().toISOString();
   const results = await db.batch([
     db.prepare(`DELETE FROM location_history WHERE pair_id = ?`).bind(pairId),
     db.prepare(`DELETE FROM location_current WHERE pair_id = ?`).bind(pairId),
     db
       .prepare(
-        `INSERT OR REPLACE INTO location_control (pair_id, deleted_at) VALUES (?, ?)`,
+        `INSERT INTO location_control (pair_id, deleted_generation, deleted_at)
+         VALUES (?, 1, ?)
+         ON CONFLICT(pair_id) DO UPDATE SET
+           deleted_generation = location_control.deleted_generation + 1,
+           deleted_at = excluded.deleted_at`,
       )
       .bind(pairId, deletedAt),
   ]);
@@ -447,7 +437,8 @@ export async function deletePairLocationData(
     recordMetaUsage(r.meta);
     rowsWritten += r.meta.rows_written ?? 0;
   }
-  return { rowsWritten, deletedAt };
+  const deletedGeneration = await getPairDeletedGeneration(db, pairId);
+  return { rowsWritten, deletedGeneration };
 }
 
 export async function cleanupExpiredLocations(

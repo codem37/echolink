@@ -60,7 +60,7 @@ class EchoLinkLocationService : Service() {
         const val KEY_TRANSMITTER_UID = "transmitter_user_id"
         const val KEY_WORKER_BASE_URL = "worker_base_url"
         const val KEY_ID_TOKEN = "id_token"
-        const val KEY_SESSION_STARTED_AT = "session_started_at"
+        const val KEY_SESSION_GENERATION = "session_generation"
         const val KEY_LAST_UPLOADED_AT = "last_uploaded_at"
         const val KEY_LAST_RECORD_JSON = "last_record_json"
 
@@ -77,6 +77,7 @@ class EchoLinkLocationService : Service() {
         const val EXTRA_TRANSMITTER_UID = "transmitterUserId"
         const val EXTRA_WORKER_BASE_URL = "workerBaseUrl"
         const val EXTRA_ID_TOKEN = "idToken"
+        const val EXTRA_SESSION_GENERATION = "sessionGeneration"
 
         private const val MIN_TIME_MS = 5000L
         private const val MIN_DISTANCE_M = 5.0f
@@ -91,6 +92,7 @@ class EchoLinkLocationService : Service() {
             transmitterUserId: String,
             workerBaseUrl: String,
             idToken: String,
+            sessionGeneration: Int = 0,
         ) {
             val intent = Intent(context, EchoLinkLocationService::class.java).apply {
                 action = ACTION_START
@@ -98,6 +100,7 @@ class EchoLinkLocationService : Service() {
                 putExtra(EXTRA_TRANSMITTER_UID, transmitterUserId)
                 putExtra(EXTRA_WORKER_BASE_URL, workerBaseUrl)
                 putExtra(EXTRA_ID_TOKEN, idToken)
+                putExtra(EXTRA_SESSION_GENERATION, sessionGeneration)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -216,6 +219,7 @@ class EchoLinkLocationService : Service() {
                 val transmitterUid = intent.getStringExtra(EXTRA_TRANSMITTER_UID) ?: ""
                 val workerBaseUrl = intent.getStringExtra(EXTRA_WORKER_BASE_URL) ?: ""
                 val idToken = intent.getStringExtra(EXTRA_ID_TOKEN) ?: ""
+                val sessionGeneration = intent.getIntExtra(EXTRA_SESSION_GENERATION, 0)
                 if (pairId.isEmpty() || transmitterUid.isEmpty()) {
                     Log.w(TAG, "ACTION_START missing pairId or transmitterUid; stopping.")
                     enterMinimalForegroundBeforeStop()
@@ -230,7 +234,7 @@ class EchoLinkLocationService : Service() {
                     .putString(KEY_TRANSMITTER_UID, transmitterUid)
                     .putString(KEY_WORKER_BASE_URL, workerBaseUrl)
                     .putString(KEY_ID_TOKEN, idToken)
-                    .putString(KEY_SESSION_STARTED_AT, formatIsoUtc(System.currentTimeMillis()))
+                    .putInt(KEY_SESSION_GENERATION, sessionGeneration)
                     .apply()
 
                 if (!promoteToForeground()) {
@@ -550,12 +554,10 @@ class EchoLinkLocationService : Service() {
                     )
                 }
 
-                val sessionStartedAt = prefs.getString(KEY_SESSION_STARTED_AT, "") ?: ""
+                val sessionGeneration = prefs.getInt(KEY_SESSION_GENERATION, 0)
                 val payload = JSONObject().apply {
                     put("pairId", pairId)
-                    if (sessionStartedAt.isNotEmpty()) {
-                        put("sessionStartedAt", sessionStartedAt)
-                    }
+                    put("sessionGeneration", sessionGeneration)
                     put("records", recordsArray)
                 }.toString()
 
