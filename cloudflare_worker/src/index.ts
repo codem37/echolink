@@ -13,6 +13,7 @@ import {
 } from './d1_repository';
 import { getD1QuotaConfig, handleLocationRoute } from './location_routes';
 import { handlePingRoute } from './ping_routes';
+import { handleWebPushRoute } from './webpush_routes';
 import {
   evaluateQuotaStatus,
   getMonthKeyUtc,
@@ -47,6 +48,12 @@ export interface Env {
   D1_RETENTION_BATCH_SIZE?: string;
   D1_RETENTION_MAX_BATCHES?: string;
   PAIR_AUTH_CACHE_SECONDS?: string;
+  PING_TTL_SECONDS?: string;
+  BARK_SERVER_URL?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  ASSETS?: Fetcher;
 }
 
 interface IssuedCredentialRecord {
@@ -83,8 +90,21 @@ export default {
       url.pathname === '/turn-status' || url.pathname === '/turn-credentials';
     const isLocationRoute = url.pathname.startsWith('/location/');
     const isPingRoute = url.pathname === '/ping';
+    const isWebPushOrBarkRoute =
+      url.pathname.startsWith('/webpush/') || url.pathname === '/bark/test';
+
+    if (isWebPushOrBarkRoute) {
+      return handleWebPushRoute({
+        request,
+        env,
+        corsHeaders: corsHeaders(),
+      });
+    }
 
     if (!isTurnRoute && !isLocationRoute && !isPingRoute) {
+      if (env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
       return jsonResponse({ error: 'Not found' }, 404);
     }
 

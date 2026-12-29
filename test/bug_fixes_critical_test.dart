@@ -192,6 +192,7 @@ class _FakePartnerPingService extends PartnerPingService {
   Future<void> registerPushToken({
     required String pairId,
     required String uid,
+    bool forceApnsRetry = false,
   }) async {}
 
   @override

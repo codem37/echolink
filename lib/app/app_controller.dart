@@ -195,6 +195,20 @@ class AppController extends ChangeNotifier {
   bool _notificationPermissionDeniedForTones = false;
   bool get notificationPermissionDeniedForTones =>
       _notificationPermissionDeniedForTones;
+  String? _barkKey;
+  String? _barkSound;
+  bool _barkTimeSensitive = false;
+  bool _webPushEnabled = false;
+  String? _webPushPairCode;
+  String? _webPushSetupUrl;
+  DateTime? _webPushCodeExpiresAt;
+  String? get barkKey => _barkKey;
+  String? get barkSound => _barkSound;
+  bool get barkTimeSensitive => _barkTimeSensitive;
+  bool get webPushEnabled => _webPushEnabled;
+  String? get webPushPairCode => _webPushPairCode;
+  String? get webPushSetupUrl => _webPushSetupUrl;
+  DateTime? get webPushCodeExpiresAt => _webPushCodeExpiresAt;
 
   bool get isPaired => _activePair != null && _activePair!.isActive;
 
@@ -207,6 +221,9 @@ class AppController extends ChangeNotifier {
 
   void _init() {
     _user = _authService.currentUser;
+    if (!kIsWeb) {
+      unawaited(ensurePingNotificationsInitialized());
+    }
     _platformAudioService.initializeHandlers();
     _platformAudioService.onNotificationStopRequested = () {
       if (_callState.isActive) {
@@ -290,6 +307,15 @@ class AppController extends ChangeNotifier {
         _webRtcService.pauseVideoForBackground();
       } else if (state == 'foreground' && _callState != EchoCallState.held) {
         _webRtcService.resumeVideoFromBackground();
+      }
+      if (state == 'foreground' &&
+          _user != null &&
+          _activePair != null &&
+          _activePair!.isActive) {
+        unawaited(_partnerPingService.registerPushToken(
+          pairId: _activePair!.pairId,
+          uid: _user!.uid,
+        ));
       }
       if (state == 'foreground' &&
           _callState.isActive &&
@@ -397,6 +423,13 @@ class AppController extends ChangeNotifier {
       _partnerAllowsTones = false;
       _pingStatusMessage = null;
       _notificationPermissionDeniedForTones = false;
+      _barkKey = null;
+      _barkSound = null;
+      _barkTimeSensitive = false;
+      _webPushEnabled = false;
+      _webPushPairCode = null;
+      _webPushSetupUrl = null;
+      _webPushCodeExpiresAt = null;
       unawaited(_partnerPingService.stopListening());
 
       if (nextUser != null) {
@@ -430,6 +463,13 @@ class AppController extends ChangeNotifier {
           _partnerAllowsTones = false;
           _pingStatusMessage = null;
           _notificationPermissionDeniedForTones = false;
+          _barkKey = null;
+          _barkSound = null;
+          _barkTimeSensitive = false;
+          _webPushEnabled = false;
+          _webPushPairCode = null;
+          _webPushSetupUrl = null;
+          _webPushCodeExpiresAt = null;
           unawaited(_partnerPingService.stopListening());
           if (pair != null && pair.isActive) {
             final partnerUid = pair.partnerUidForUid(nextUser.uid);
@@ -570,10 +610,7 @@ class AppController extends ChangeNotifier {
                 notifyListeners();
               },
             ));
-            unawaited(_partnerPingService.registerPushToken(
-              pairId: pair.pairId,
-              uid: nextUser.uid,
-            ));
+            unawaited(_loadAndRegisterPushTokens(pair.pairId, nextUser.uid));
             _sessionSub =
                 _webRtcService.watchPairSession(pair.pairId).listen((session) {
               _activeSession = session;
@@ -1769,6 +1806,7 @@ class AppController extends ChangeNotifier {
         unawaited(_partnerPingService.registerPushToken(
           pairId: pair.pairId,
           uid: u.uid,
+          forceApnsRetry: true,
         ));
       }
       notifyListeners();
@@ -1797,6 +1835,111 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _loadAndRegisterPushTokens(String pairId, String uid) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final cfg = await _partnerPingService.loadMyBarkConfig(
+        pairId: pairId,
+        uid: uid,
+      );
+      _barkKey = cfg.barkKey;
+      _barkSound = cfg.sound;
+      _barkTimeSensitive = cfg.timeSensitive;
+      final wp = await _partnerPingService.fetchWebPushStatus(pairId: pairId);
+      _webPushEnabled = wp.enabled;
+      notifyListeners();
+    }
+    await _partnerPingService.registerPushToken(pairId: pairId, uid: uid);
+  }
+
+  Future<void> refreshWebPushStatus() async {
+    final pair = _activePair;
+    if (pair == null || !pair.isActive) return;
+    final wp =
+        await _partnerPingService.fetchWebPushStatus(pairId: pair.pairId);
+    _webPushEnabled = wp.enabled;
+    notifyListeners();
+  }
+
+  Future<String?> generateWebPushPairCode() async {
+    final pair = _activePair;
+    if (pair == null || !pair.isActive) return 'Sign in and pair first.';
+    try {
+      final res =
+          await _partnerPingService.createWebPushPairCode(pairId: pair.pairId);
+      _webPushPairCode = res.code;
+      _webPushSetupUrl = res.setupUrl;
+      _webPushCodeExpiresAt = res.expiresAt;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> disconnectWebPush() async {
+    final pair = _activePair;
+    if (pair == null) return;
+    await _partnerPingService.disconnectWebPush(pairId: pair.pairId);
+    _webPushEnabled = false;
+    _webPushPairCode = null;
+    _webPushSetupUrl = null;
+    _webPushCodeExpiresAt = null;
+    _setPingStatus('Safari Web Push disconnected.');
+  }
+
+  Future<String?> saveBarkRelayConfig({
+    required String barkKey,
+    String? sound,
+    bool timeSensitive = false,
+  }) async {
+    final u = _user;
+    final pair = _activePair;
+    if (u == null || pair == null || !pair.isActive) {
+      return 'Sign in and pair first.';
+    }
+    try {
+      await _partnerPingService.saveBarkConfig(
+        pairId: pair.pairId,
+        uid: u.uid,
+        barkKey: barkKey,
+        sound: sound,
+        timeSensitive: timeSensitive,
+      );
+      final trimmedKey = barkKey.trim();
+      final trimmedSound = sound?.trim();
+      _barkKey = trimmedKey.isEmpty ? null : trimmedKey;
+      _barkSound =
+          (trimmedSound == null || trimmedSound.isEmpty) ? null : trimmedSound;
+      _barkTimeSensitive = timeSensitive;
+      _setPingStatus(
+        _barkKey == null ? 'Bark relay cleared.' : 'Bark relay saved.',
+      );
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String> sendBarkTestAlert({
+    required String barkKey,
+    String? sound,
+    bool timeSensitive = false,
+  }) async {
+    try {
+      final msg = await _partnerPingService.sendTestBarkAlert(
+        barkKey: barkKey,
+        sound: sound,
+        timeSensitive: timeSensitive,
+      );
+      _setPingStatus(msg);
+      return msg;
+    } catch (e) {
+      final msg = 'Test failed: $e';
+      _setPingStatus(msg);
+      return msg;
+    }
+  }
+
   Future<void> sendPartnerTone() async {
     final u = _user;
     final pair = _activePair;
@@ -1813,6 +1956,7 @@ class AppController extends ChangeNotifier {
         pairId: pair.pairId,
         senderUid: u.uid,
         targetUid: pair.partnerUidForUid(u.uid),
+        onStatusFeedback: _setPingStatus,
       );
       _setPingStatus(result);
     } catch (e) {

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0E11" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="EchoLink Alerts" />
+  <title>EchoLink Alerts — Web Push Setup</title>
+  <link rel="manifest" href="/push/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/push/icon-180.png" />
+  <link rel="stylesheet" href="/push/styles.css" />
+</head>
+<body>
+  <main class="card">
+    <h1>EchoLink Alerts</h1>
+    <p class="subtitle">Receive partner tone notifications on iPhone even when Safari and EchoLink are closed.</p>
+
+    <section id="install-guide" class="hidden">
+      <ol class="steps">
+        <li>Tap Safari's <strong>Share</strong> button.</li>
+        <li>Tap <strong>Add to Home Screen</strong> (keep <strong>Open as Web App</strong> enabled if shown).</li>
+        <li>Open <strong>EchoLink Alerts</strong> from your Home Screen icon.</li>
+      </ol>
+      <p class="note">iOS requires opening from the Home Screen icon before Web Push notifications can be enabled.</p>
+    </section>
+
+    <section id="setup-panel" class="hidden">
+      <label for="pair-code">8-character Pairing Code from EchoLink</label>
+      <input id="pair-code" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ABCD2345" />
+      <button id="enable-btn" class="primary" type="button">Enable Notifications</button>
+    </section>
+
+    <section id="connected-panel" class="hidden">
+      <div class="status ok">Connected — Safari Web Push is active for partner tones.</div>
+      <button id="test-btn" class="secondary" type="button">Send Test Alert</button>
+      <button id="disconnect-btn" class="danger" type="button">Disconnect</button>
+    </section>
+
+    <div id="status-box" class="status hidden"></div>
+
+    <p class="note">
+      Note: iOS Web Push uses the standard iPhone alert sound (custom .wav files are not supported by Safari Web Push). It works even after swiping Safari and EchoLink Alerts away from Recents.
+    </p>
+  </main>
+  <script src="/push/app.js"></script>
+</body>
+</html>

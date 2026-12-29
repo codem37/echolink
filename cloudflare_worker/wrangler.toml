@@ -22,6 +22,20 @@ LOCATION_RETENTION_DAYS = "30"
 D1_RETENTION_BATCH_SIZE = "500"
 D1_RETENTION_MAX_BATCHES = "40"
 PAIR_AUTH_CACHE_SECONDS = "30"
+PING_TTL_SECONDS = "2419200"
+BARK_SERVER_URL = "https://api.day.app"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = [
+  "/turn-status",
+  "/turn-credentials",
+  "/ping",
+  "/bark/*",
+  "/webpush/*",
+  "/location/*"
+]
 
 # Periodic 5-minute Cloudflare TURN Analytics sync & D1 retention cleanup
 [triggers]

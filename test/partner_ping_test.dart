@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -367,7 +369,133 @@ void main() {
     await tester.pump();
     expect(controller.openedSettings, isTrue);
   });
+
+  test('sendTone surfaces invalidToken feedback from Worker POST /ping', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) async {
+        await req.drain<void>();
+        req.response.statusCode = 200;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({
+          'sent': false,
+          'invalidToken': true,
+          'platform': 'android',
+          'reason': 'Target android push token is invalid or unregistered (404).',
+        }));
+        await req.response.close();
+      });
+
+      final fakeFs = FakeFirebaseFirestore();
+      final service = PartnerPingService(
+        firestore: fakeFs,
+        platformAudioService: PlatformAudioService(),
+        getFirebaseIdToken: () async => 'fake-id-token',
+        workerBaseUrl: 'http://127.0.0.1:${server.port}',
+      );
+
+      final feedbackCompleter = Completer<String>();
+      final result = await service.sendTone(
+        pairId: 'pair_1',
+        senderUid: 'uid_a',
+        targetUid: 'uid_b',
+        onStatusFeedback: (msg) {
+          if (!feedbackCompleter.isCompleted) {
+            feedbackCompleter.complete(msg);
+          }
+        },
+      );
+      expect(result, 'Sent');
+      final feedback = await feedbackCompleter.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(feedback, contains('notifications need refresh'));
+    }, _PingTestHttpOverrides());
+  });
+
+  test('PartnerPingService saves, loads, and tests Bark relay config and skips APNs spam when null', () async {
+    final fakeFs = FakeFirebaseFirestore();
+    var apnsChecks = 0;
+    final service = PartnerPingService(
+      firestore: fakeFs,
+      platformAudioService: PlatformAudioService(),
+      platformOverride: 'ios',
+      ensureNotificationsInit: () async {},
+      getApnsToken: () async {
+        apnsChecks++;
+        return null;
+      },
+      getFcmToken: () async => 'should_not_be_called',
+    );
+
+    // Repeated registerPushToken calls should not spam APNs checks once null
+    await service.registerPushToken(pairId: 'pair_1', uid: 'uid_b');
+    await service.registerPushToken(pairId: 'pair_1', uid: 'uid_b');
+    expect(apnsChecks, 1);
+
+    await service.saveBarkConfig(
+      pairId: 'pair_1',
+      uid: 'uid_b',
+      barkKey: 'BarkKey_123456',
+      sound: 'bell',
+      timeSensitive: true,
+    );
+    final loaded = await service.loadMyBarkConfig(pairId: 'pair_1', uid: 'uid_b');
+    expect(loaded.barkKey, 'BarkKey_123456');
+    expect(loaded.sound, 'bell');
+    expect(loaded.timeSensitive, isTrue);
+
+    expect(
+      () => service.saveBarkConfig(
+        pairId: 'pair_1',
+        uid: 'uid_b',
+        barkKey: 'bad/key?x=1',
+      ),
+      throwsArgumentError,
+    );
+
+    final parsedStatus = PartnerPingService.parseWebPushStatusResponse(
+      '{"webPush":{"enabled":true,"updatedAt":"2026-12-29T10:00:00.000Z"}}',
+    );
+    expect(parsedStatus.enabled, isTrue);
+    expect(parsedStatus.updatedAt, isNotNull);
+
+    final parsedCode = PartnerPingService.parseWebPushPairCodeResponse(
+      '{"code":"ABCD2345","expiresAt":"2026-12-29T10:10:00.000Z","setupUrl":"https://worker.test/push/?code=ABCD2345"}',
+    );
+    expect(parsedCode.code, 'ABCD2345');
+    expect(parsedCode.setupUrl, contains('/push/?code=ABCD2345'));
+
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      String? receivedPath;
+      Map<String, dynamic>? receivedJson;
+      server.listen((req) async {
+        receivedPath = req.uri.path;
+        final body = await utf8.decoder.bind(req).join();
+        receivedJson = jsonDecode(body) as Map<String, dynamic>;
+        req.response.statusCode = 200;
+        req.response.write('{"code":200}');
+        await req.response.close();
+      });
+
+      final res = await service.sendTestBarkAlert(
+        barkKey: 'BarkKey_123456',
+        sound: 'bell',
+        barkBaseUrl: 'http://127.0.0.1:${server.port}',
+      );
+      expect(res, 'Test alert sent');
+      expect(receivedPath, '/BarkKey_123456');
+      expect(receivedJson?['sound'], 'bell');
+    }, _PingTestHttpOverrides());
+  });
 }
+
+class _PingTestHttpOverrides extends HttpOverrides {}
 
 class _CountingAudioService extends PlatformAudioService {
   int toneCount = 0;

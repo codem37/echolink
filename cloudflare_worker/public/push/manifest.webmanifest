@@ -1,0 +1,24 @@
+{
+  "name": "EchoLink Alerts",
+  "short_name": "EchoLink",
+  "description": "Background partner tone notifications for EchoLink",
+  "start_url": "/push/",
+  "scope": "/push/",
+  "display": "standalone",
+  "background_color": "#0B0E11",
+  "theme_color": "#0B0E11",
+  "icons": [
+    {
+      "src": "/push/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/push/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

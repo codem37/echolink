@@ -5,11 +5,25 @@
  */
 
 import { FirestoreAuthError, verifyFirestorePairMembership } from './auth';
+import {
+  getActiveWebPushSubscription,
+  sendBarkNotification,
+  sendWebPushNotification,
+  validateBarkConfig,
+  type BarkRelayConfig,
+  type ChannelDispatchResult,
+} from './webpush_routes';
 
 export interface PingEnv {
   FIREBASE_PROJECT_ID: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   TURN_QUOTA?: DurableObjectNamespace;
+  LOCATION_DB?: D1Database;
+  PING_TTL_SECONDS?: string;
+  BARK_SERVER_URL?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 interface ServiceAccountJson {
@@ -21,6 +35,20 @@ interface ServiceAccountJson {
 const pingRateLimitMap = new Map<string, number>();
 const sentPingIdMemory = new Set<string>();
 const PING_MIN_INTERVAL_MS = 5000;
+const DEFAULT_PING_TTL_SECONDS = 2419200; // 28 days (FCM Android max)
+const MIN_PING_TTL_SECONDS = 60;
+const MAX_PING_TTL_SECONDS = 2419200;
+const BARK_KEY_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
+const BARK_SOUND_REGEX = /^[A-Za-z0-9_.-]{1,64}$/;
+const DEFAULT_BARK_SERVER_URL = 'https://api.day.app';
+
+export function getPingTtlSeconds(env: PingEnv): number {
+  const raw = env.PING_TTL_SECONDS;
+  if (!raw) return DEFAULT_PING_TTL_SECONDS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_PING_TTL_SECONDS;
+  return Math.min(MAX_PING_TTL_SECONDS, Math.max(MIN_PING_TTL_SECONDS, parsed));
+}
 
 let cachedFcmAccessToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -146,35 +174,179 @@ export async function handlePingRoute(params: {
     pingRateLimitMap.set(uid, now);
   }
 
-  // Fetch target FCM token (Android or iOS)
-  const tokenDoc = await fetchFirestoreDoc(
-    env.FIREBASE_PROJECT_ID,
-    `pairs/${encodeURIComponent(pairId)}/pushTokens/${encodeURIComponent(targetUid)}`,
-    idToken,
+  // Fetch target push channels in parallel (native FCM pushTokens, pushRelays Bark, D1 Web Push)
+  const [tokenDoc, relayDoc, webPushSub] = await Promise.all([
+    fetchFirestoreDoc(
+      env.FIREBASE_PROJECT_ID,
+      `pairs/${encodeURIComponent(pairId)}/pushTokens/${encodeURIComponent(targetUid)}`,
+      idToken,
+    ),
+    fetchFirestoreDoc(
+      env.FIREBASE_PROJECT_ID,
+      `pairs/${encodeURIComponent(pairId)}/pushRelays/${encodeURIComponent(targetUid)}`,
+      idToken,
+    ),
+    getActiveWebPushSubscription(env.LOCATION_DB, pairId, targetUid),
+  ]);
+
+  const fcmToken = tokenDoc.ok ? (tokenDoc.fields?.token?.stringValue ?? '') : '';
+  const tokenPlatform = tokenDoc.ok ? (tokenDoc.fields?.platform?.stringValue ?? '') : '';
+  const hasNativeFcm = Boolean(
+    fcmToken && (tokenPlatform === 'android' || tokenPlatform === 'ios'),
   );
-  if (!tokenDoc.ok) {
-    return json({ sent: false, reason: 'Target has no registered push token.' }, 200);
-  }
-  const fcmToken = tokenDoc.fields?.token?.stringValue ?? '';
-  const platform = tokenDoc.fields?.platform?.stringValue ?? '';
-  if (!fcmToken || (platform !== 'android' && platform !== 'ios')) {
-    return json({ sent: false, reason: 'Target has no supported push token.' }, 200);
+
+  let barkConfig: BarkRelayConfig | null = null;
+  if (relayDoc.ok && relayDoc.fields?.bark?.mapValue?.fields) {
+    const bf = relayDoc.fields.bark.mapValue.fields;
+    barkConfig = validateBarkConfig({
+      enabled: bf.enabled?.booleanValue === true,
+      deviceKey: bf.deviceKey?.stringValue ?? '',
+      sound: bf.sound?.stringValue ?? '',
+      timeSensitive: bf.timeSensitive?.booleanValue === true,
+    });
+  } else if (tokenPlatform === 'ios_bark' && fcmToken) {
+    barkConfig = validateBarkConfig({
+      enabled: true,
+      deviceKey: fcmToken,
+      sound: tokenDoc.ok ? (tokenDoc.fields?.sound?.stringValue ?? '') : '',
+    });
+    if (!barkConfig) {
+      return json({ error: 'Invalid Bark device key.' }, 400);
+    }
   }
 
+  if (!hasNativeFcm && !webPushSub && !barkConfig) {
+    return json({ sent: false, reason: 'Target has no registered push channel.' }, 200);
+  }
+
+  const ttlSeconds = getPingTtlSeconds(env);
+  const channels: Record<string, ChannelDispatchResult & { platform?: string }> = {};
+  const tasks: Array<Promise<void>> = [];
+
+  if (hasNativeFcm) {
+    tasks.push(
+      sendFcmNotification({
+        env,
+        fcmToken,
+        platform: tokenPlatform,
+        pairId,
+        pingId,
+        senderUid: uid,
+        sentAtMs,
+        ttlSeconds,
+      }).then((res) => {
+        channels.fcm = { ...res, platform: tokenPlatform };
+      }),
+    );
+  }
+
+  if (webPushSub) {
+    const origin = new URL(request.url).origin;
+    tasks.push(
+      sendWebPushNotification(env, webPushSub, {
+        title: 'EchoLink',
+        body: 'Partner tone',
+        tag: pingId,
+        navigateUrl: `${origin}/push/`,
+        ttlSeconds,
+        pairId,
+        uid: targetUid,
+      }).then((res) => {
+        channels.webPush = res;
+      }),
+    );
+  }
+
+  if (barkConfig) {
+    tasks.push(
+      sendBarkNotification(env, barkConfig, {
+        title: 'EchoLink',
+        body: 'Partner tone',
+        group: 'echolink',
+        pingId,
+      }).then((res) => {
+        channels.bark = res;
+      }),
+    );
+  }
+
+  await Promise.allSettled(tasks);
+
+  const attempted = Object.values(channels);
+  const anySent = attempted.some((c) => c.sent);
+  const anyInvalid = attempted.some((c) => c.invalidToken);
+  const primaryPlatform = hasNativeFcm
+    ? tokenPlatform
+    : webPushSub
+      ? 'ios_webpush'
+      : 'ios_bark';
+
+  if (anySent) {
+    return json({ sent: true, pingId, platform: primaryPlatform, channels }, 200);
+  }
+  if (anyInvalid) {
+    const firstReason =
+      attempted.find((c) => c.invalidToken)?.reason ??
+      'Target push channel is invalid or expired.';
+    return json(
+      {
+        sent: false,
+        invalidToken: true,
+        platform: primaryPlatform,
+        reason: firstReason,
+        channels,
+      },
+      200,
+    );
+  }
+
+  const missingSecretOnly =
+    hasNativeFcm && !webPushSub && !barkConfig && !env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const firstError =
+    attempted.find((c) => c.reason)?.reason ?? 'All push channels failed.';
+  return json(
+    {
+      error: firstError,
+      sent: false,
+      platform: primaryPlatform,
+      channels,
+    },
+    missingSecretOnly ? 503 : 502,
+  );
+}
+
+async function sendFcmNotification(params: {
+  env: PingEnv;
+  fcmToken: string;
+  platform: string;
+  pairId: string;
+  pingId: string;
+  senderUid: string;
+  sentAtMs: number;
+  ttlSeconds: number;
+}): Promise<ChannelDispatchResult> {
+  const { env, fcmToken, platform, pairId, pingId, senderUid, sentAtMs, ttlSeconds } = params;
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    return json({ error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured.' }, 503);
+    return { sent: false, reason: 'FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured.' };
   }
 
-  const accessToken = await getFcmAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  let accessToken: string;
+  try {
+    accessToken = await getFcmAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to obtain FCM access token.';
+    return { sent: false, retryable: false, reason: `FCM OAuth failed: ${msg}` };
+  }
+
   const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;
   const dataPayload = {
     type: 'partner_ping',
     pairId,
     pingId,
-    senderUid: uid,
+    senderUid,
     sentAtMs: String(sentAtMs),
   };
-  const apnsExpiration = Math.floor(Date.now() / 1000) + 3600;
+  const apnsExpiration = Math.floor(Date.now() / 1000) + ttlSeconds;
   const fcmMessage: Record<string, unknown> = {
     token: fcmToken,
     notification: {
@@ -186,7 +358,7 @@ export async function handlePingRoute(params: {
   if (platform === 'android') {
     fcmMessage.android = {
       priority: 'HIGH',
-      ttl: '3600s',
+      ttl: `${ttlSeconds}s`,
       notification: {
         channel_id: 'echolink_partner_tone_v2',
         sound: 'echolink_tone',
@@ -209,16 +381,22 @@ export async function handlePingRoute(params: {
     };
   }
 
-  const fcmRes = await fetch(fcmUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      message: fcmMessage,
-    }),
-  });
+  let fcmRes: Response;
+  try {
+    fcmRes = await fetch(fcmUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: fcmMessage,
+      }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'FCM network error.';
+    return { sent: false, retryable: true, reason: `FCM request failed: ${msg}` };
+  }
 
   if (!fcmRes.ok) {
     const errText = await fcmRes.text();
@@ -227,22 +405,29 @@ export async function handlePingRoute(params: {
       errText.includes('UNREGISTERED') ||
       (fcmRes.status === 400 && errText.includes('INVALID_ARGUMENT'));
     if (isInvalidToken) {
-      // Firestore rules only allow the token owner (uid == targetUid) to delete pushTokens/{uid},
-      // and FIREBASE_SERVICE_ACCOUNT_JSON only requests firebase.messaging scope.
-      return json(
-        {
-          sent: false,
-          invalidToken: true,
-          platform,
-          reason: `Target ${platform} push token is invalid or unregistered (${fcmRes.status}); cannot delete with current permissions.`,
-        },
-        200,
-      );
+      return {
+        sent: false,
+        invalidToken: true,
+        status: fcmRes.status,
+        reason: `Target ${platform} push token is invalid or unregistered (${fcmRes.status}); cannot delete with current permissions.`,
+      };
     }
-    return json({ error: `FCM send failed (${fcmRes.status}): ${errText.slice(0, 160)}` }, 502);
+    return {
+      sent: false,
+      retryable: fcmRes.status >= 500 || fcmRes.status === 429,
+      status: fcmRes.status,
+      reason: `FCM send failed (${fcmRes.status}): ${errText.slice(0, 160)}`,
+    };
   }
 
-  return json({ sent: true, pingId, platform });
+  return { sent: true, status: fcmRes.status };
+}
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  timestampValue?: string;
+  mapValue?: { fields?: Record<string, FirestoreFieldValue> };
 }
 
 async function fetchFirestoreDoc(
@@ -250,7 +435,7 @@ async function fetchFirestoreDoc(
   docPath: string,
   idToken: string,
 ): Promise<
-  | { ok: true; fields: Record<string, { stringValue?: string; booleanValue?: boolean; timestampValue?: string }> }
+  | { ok: true; fields: Record<string, FirestoreFieldValue> }
   | { ok: false; status: number; error: string }
 > {
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${docPath}`;
@@ -270,7 +455,7 @@ async function fetchFirestoreDoc(
     return { ok: false, status: 503, error: `Firestore error (HTTP ${res.status}).` };
   }
   const doc = (await res.json()) as {
-    fields?: Record<string, { stringValue?: string; booleanValue?: boolean; timestampValue?: string }>;
+    fields?: Record<string, FirestoreFieldValue>;
   };
   return { ok: true, fields: doc.fields ?? {} };
 }

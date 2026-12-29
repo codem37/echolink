@@ -56,31 +56,37 @@ bool _localNotificationsInitialized = false;
 
 Future<void> ensurePingNotificationsInitialized() async {
   if (kIsWeb || _localNotificationsInitialized) return;
-  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-  const iosInit = DarwinInitializationSettings(
-    requestAlertPermission: false,
-    requestBadgePermission: false,
-    requestSoundPermission: true,
-  );
-  await _localNotifications.initialize(
-    const InitializationSettings(android: androidInit, iOS: iosInit),
-  );
-  if (Platform.isAndroid) {
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.createNotificationChannel(
-      const AndroidNotificationChannel(
-        _androidPingChannelId,
-        _androidPingChannelName,
-        description: 'Short partner tone alerts',
-        importance: Importance.high,
-        sound: RawResourceAndroidNotificationSound('echolink_tone'),
-        playSound: true,
-      ),
+  if (!Platform.isAndroid && !Platform.isIOS) return;
+  try {
+    const androidInit = AndroidInitializationSettings('@drawable/ic_stat_echolink');
+    const iosInit = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: true,
     );
+    await _localNotifications.initialize(
+      const InitializationSettings(android: androidInit, iOS: iosInit),
+    );
+    if (Platform.isAndroid) {
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _androidPingChannelId,
+          _androidPingChannelName,
+          description: 'Short partner tone alerts',
+          importance: Importance.high,
+          sound: RawResourceAndroidNotificationSound('echolink_tone'),
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
+    }
+    _localNotificationsInitialized = true;
+  } catch (err) {
+    debugPrint('[EchoLink Ping] Notification init skipped: $err');
   }
-  _localNotificationsInitialized = true;
 }
 
 /// Top-level background FCM handler for Android when app is backgrounded or killed.
@@ -182,7 +188,16 @@ class PartnerPingService {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _pingSub;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _fgMessageSub;
+  StreamSubscription<RemoteMessage>? _msgOpenedSub;
   int _listenEpoch = 0;
+  String? _lastSavedPairId;
+  String? _lastSavedUid;
+  String? _lastSavedToken;
+  String? _lastSavedPlatform;
+  bool _apnsUnavailable = false;
+
+  static final RegExp barkKeyRegex = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
+  static final RegExp barkSoundRegex = RegExp(r'^[A-Za-z0-9._-]{0,64}$');
 
   static String _deriveWorkerBaseUrl() {
     final turnUrl = WebRtcConfig.turnCredentialUrl;
@@ -302,7 +317,28 @@ class PartnerPingService {
           onForegroundTone: _platformAudioService.playBundledTone,
         ));
       });
+      _msgOpenedSub = FirebaseMessaging.onMessageOpenedApp.listen(_markOpenedPingSeen);
+      unawaited(
+        FirebaseMessaging.instance
+            .getInitialMessage()
+            .then((msg) {
+              if (msg != null) _markOpenedPingSeen(msg);
+            })
+            .catchError((Object _) {}),
+      );
     }
+  }
+
+  void _markOpenedPingSeen(RemoteMessage message) {
+    final data = message.data;
+    if (data['type'] != 'partner_ping') return;
+    final pingId = (data['pingId'] ?? '').toString();
+    if (pingId.isEmpty) return;
+    final sentAtMs = int.tryParse((data['sentAtMs'] ?? '').toString());
+    final sentAt = sentAtMs != null
+        ? DateTime.fromMillisecondsSinceEpoch(sentAtMs, isUtc: true)
+        : null;
+    sharedPingDeduplicator.shouldProcess(pingId: pingId, sentAt: sentAt);
   }
 
   Future<void> stopListening() async {
@@ -316,18 +352,21 @@ class PartnerPingService {
     final pingSub = _pingSub;
     final tokenRefreshSub = _tokenRefreshSub;
     final fgMessageSub = _fgMessageSub;
+    final msgOpenedSub = _msgOpenedSub;
 
     _myPrefSub = null;
     _partnerPrefSub = null;
     _pingSub = null;
     _tokenRefreshSub = null;
     _fgMessageSub = null;
+    _msgOpenedSub = null;
 
     await myPrefSub?.cancel();
     await partnerPrefSub?.cancel();
     await pingSub?.cancel();
     await tokenRefreshSub?.cancel();
     await fgMessageSub?.cancel();
+    await msgOpenedSub?.cancel();
   }
 
   Future<void> setAllowPartnerTones({
@@ -355,6 +394,7 @@ class PartnerPingService {
     required String pairId,
     required String senderUid,
     required String targetUid,
+    void Function(String message)? onStatusFeedback,
   }) async {
     final fs = _firestore;
     if (fs == null) {
@@ -370,12 +410,13 @@ class PartnerPingService {
       },
     );
 
-    // Trigger Android background FCM wake-up via Worker POST /ping (best-effort).
+    // Trigger background FCM/APNs push via Worker POST /ping (best-effort).
     if (_workerBaseUrl.isNotEmpty && _getFirebaseIdToken != null) {
       unawaited(_notifyWorkerPing(
         pairId: pairId,
         targetUid: targetUid,
         pingId: pingId,
+        onStatusFeedback: onStatusFeedback,
       ));
     }
     return 'Sent';
@@ -385,6 +426,7 @@ class PartnerPingService {
     required String pairId,
     required String targetUid,
     required String pingId,
+    void Function(String message)? onStatusFeedback,
   }) async {
     try {
       final token = await _getFirebaseIdToken?.call();
@@ -402,13 +444,32 @@ class PartnerPingService {
         final res = await req.close();
         final respBody = await utf8.decodeStream(res);
         var sentFalse = false;
+        var invalidToken = false;
+        var webPushInvalid = false;
         if (respBody.isNotEmpty) {
           try {
             final parsed = jsonDecode(respBody);
-            if (parsed is Map<String, dynamic> && parsed['sent'] == false) {
-              sentFalse = true;
+            if (parsed is Map<String, dynamic>) {
+              if (parsed['sent'] == false) sentFalse = true;
+              if (parsed['invalidToken'] == true) invalidToken = true;
+              final channels = parsed['channels'];
+              if (channels is Map<String, dynamic>) {
+                final wp = channels['webPush'];
+                if (wp is Map<String, dynamic> && wp['invalidToken'] == true) {
+                  webPushInvalid = true;
+                }
+              }
             }
           } catch (_) {}
+        }
+        if (webPushInvalid) {
+          onStatusFeedback?.call(
+            "Partner's Safari Web Push expired—ask them to reconnect in Settings.",
+          );
+        } else if (invalidToken) {
+          onStatusFeedback?.call(
+            "Partner's notifications need refresh—ask them to open EchoLink once.",
+          );
         }
         if (res.statusCode < 200 || res.statusCode >= 300 || sentFalse) {
           debugPrint(
@@ -434,24 +495,44 @@ class PartnerPingService {
   Future<void> registerPushToken({
     required String pairId,
     required String uid,
+    bool forceApnsRetry = false,
   }) async {
     final platform = _resolvedPlatform();
     if (platform == null || _firestore == null) return;
+    if (_lastSavedPairId == pairId &&
+        _lastSavedUid == uid &&
+        _lastSavedPlatform == 'ios_bark') {
+      // Preserve user-configured Bark relay instead of overwriting it.
+      return;
+    }
     try {
       await (_ensureNotificationsInit?.call() ??
           ensurePingNotificationsInitialized());
       if (platform == 'ios') {
+        if (_apnsUnavailable && !forceApnsRetry) {
+          return;
+        }
         if (_getApnsToken != null) {
           final apnsToken = await _getApnsToken();
-          if (apnsToken == null || apnsToken.isEmpty) return;
+          if (apnsToken == null || apnsToken.isEmpty) {
+            _apnsUnavailable = true;
+            debugPrint('[EchoLink Ping] APNs token unavailable; skipping FCM registration.');
+            return;
+          }
+          _apnsUnavailable = false;
         } else {
           String? apnsToken;
-          for (var i = 0; i < 10; i++) {
+          for (var i = 0; i < 3; i++) {
             apnsToken = await FirebaseMessaging.instance.getAPNSToken();
             if (apnsToken != null && apnsToken.isNotEmpty) break;
-            await Future<void>.delayed(const Duration(milliseconds: 500));
+            await Future<void>.delayed(const Duration(milliseconds: 400));
           }
-          if (apnsToken == null || apnsToken.isEmpty) return;
+          if (apnsToken == null || apnsToken.isEmpty) {
+            _apnsUnavailable = true;
+            debugPrint('[EchoLink Ping] APNs token unavailable (expected on unsigned/sideloaded iOS).');
+            return;
+          }
+          _apnsUnavailable = false;
         }
       }
 
@@ -479,8 +560,8 @@ class PartnerPingService {
           ));
         }
       });
-    } catch (_) {
-      // Non-fatal if Play Services / APNs / FCM unavailable.
+    } catch (err) {
+      debugPrint('[EchoLink Ping] Push token registration skipped: $err');
     }
   }
 
@@ -496,6 +577,12 @@ class PartnerPingService {
     required String token,
     required String platform,
   }) async {
+    if (_lastSavedPairId == pairId &&
+        _lastSavedUid == uid &&
+        _lastSavedToken == token &&
+        _lastSavedPlatform == platform) {
+      return;
+    }
     await _firestore!
         .collection('pairs')
         .doc(pairId)
@@ -506,6 +593,10 @@ class PartnerPingService {
       'platform': platform,
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    _lastSavedPairId = pairId;
+    _lastSavedUid = uid;
+    _lastSavedToken = token;
+    _lastSavedPlatform = platform;
   }
 
   Future<void> deletePushToken({
@@ -514,6 +605,11 @@ class PartnerPingService {
   }) async {
     await _tokenRefreshSub?.cancel();
     _tokenRefreshSub = null;
+    _lastSavedPairId = null;
+    _lastSavedUid = null;
+    _lastSavedToken = null;
+    _lastSavedPlatform = null;
+    _apnsUnavailable = false;
     final platform = _resolvedPlatform();
     if (platform == null || _firestore == null) return;
     try {
@@ -525,6 +621,253 @@ class PartnerPingService {
           .delete();
     } catch (_) {
       // Best-effort cleanup when pair is already revoked or offline.
+    }
+  }
+
+  Future<({bool enabled, DateTime? updatedAt})> fetchWebPushStatus({
+    required String pairId,
+  }) async {
+    if (_workerBaseUrl.isEmpty || _getFirebaseIdToken == null) {
+      return (enabled: false, updatedAt: null);
+    }
+    final token = await _getFirebaseIdToken();
+    if (token == null || token.isEmpty) {
+      return (enabled: false, updatedAt: null);
+    }
+    final client = HttpClient();
+    try {
+      final uri = Uri.parse(
+        '$_workerBaseUrl/webpush/my-status?pairId=${Uri.encodeQueryComponent(pairId)}',
+      );
+      final req = await client.getUrl(uri);
+      req.headers.set('Authorization', 'Bearer $token');
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final body = await utf8.decodeStream(res);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return (enabled: false, updatedAt: null);
+      }
+      return parseWebPushStatusResponse(body);
+    } catch (_) {
+      return (enabled: false, updatedAt: null);
+    } finally {
+      client.close();
+    }
+  }
+
+  static ({bool enabled, DateTime? updatedAt}) parseWebPushStatusResponse(
+    String rawBody,
+  ) {
+    final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
+    final wp = decoded['webPush'];
+    if (wp is Map<String, dynamic>) {
+      final enabled = wp['enabled'] == true;
+      final ts = wp['updatedAt'] as String?;
+      return (
+        enabled: enabled,
+        updatedAt: ts != null ? DateTime.tryParse(ts) : null,
+      );
+    }
+    return (enabled: false, updatedAt: null);
+  }
+
+  Future<({String code, DateTime expiresAt, String setupUrl})>
+      createWebPushPairCode({
+    required String pairId,
+  }) async {
+    if (_workerBaseUrl.isEmpty || _getFirebaseIdToken == null) {
+      throw StateError('Worker URL or auth token is not configured.');
+    }
+    final token = await _getFirebaseIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('Sign in required.');
+    }
+    final client = HttpClient();
+    try {
+      final req =
+          await client.postUrl(Uri.parse('$_workerBaseUrl/webpush/pair-code'));
+      req.headers.set('Authorization', 'Bearer $token');
+      req.headers.set('Content-Type', 'application/json');
+      req.write(jsonEncode({'pairId': pairId}));
+      final res = await req.close().timeout(const Duration(seconds: 10));
+      final body = await utf8.decodeStream(res);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw StateError('HTTP ${res.statusCode}: $body');
+      }
+      return parseWebPushPairCodeResponse(body);
+    } finally {
+      client.close();
+    }
+  }
+
+  static ({String code, DateTime expiresAt, String setupUrl})
+      parseWebPushPairCodeResponse(String rawBody) {
+    final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
+    final code = (decoded['code'] as String? ?? '').trim();
+    final expiresAt = DateTime.parse(decoded['expiresAt'] as String);
+    final setupUrl = (decoded['setupUrl'] as String? ?? '').trim();
+    if (code.isEmpty || setupUrl.isEmpty) {
+      throw StateError('Invalid pair code response.');
+    }
+    return (code: code, expiresAt: expiresAt, setupUrl: setupUrl);
+  }
+
+  Future<void> disconnectWebPush({required String pairId}) async {
+    if (_workerBaseUrl.isEmpty || _getFirebaseIdToken == null) return;
+    final token = await _getFirebaseIdToken();
+    if (token == null || token.isEmpty) return;
+    final client = HttpClient();
+    try {
+      final req = await client
+          .postUrl(Uri.parse('$_workerBaseUrl/webpush/unsubscribe'));
+      req.headers.set('Authorization', 'Bearer $token');
+      req.headers.set('Content-Type', 'application/json');
+      req.write(jsonEncode({'pairId': pairId}));
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      await res.drain<void>();
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<({String? barkKey, String? sound, bool timeSensitive})>
+      loadMyBarkConfig({
+    required String pairId,
+    required String uid,
+  }) async {
+    final fs = _firestore;
+    if (fs == null) {
+      return (barkKey: null, sound: null, timeSensitive: false);
+    }
+    try {
+      final snap = await fs
+          .collection('pairs')
+          .doc(pairId)
+          .collection('pushRelays')
+          .doc(uid)
+          .get();
+      final bark = snap.data()?['bark'];
+      if (bark is! Map<String, dynamic> || bark['enabled'] != true) {
+        return (barkKey: null, sound: null, timeSensitive: false);
+      }
+      final key = (bark['deviceKey'] as String?)?.trim();
+      final sound = (bark['sound'] as String?)?.trim();
+      final timeSensitive = bark['timeSensitive'] == true;
+      return (barkKey: key, sound: sound, timeSensitive: timeSensitive);
+    } catch (_) {
+      return (barkKey: null, sound: null, timeSensitive: false);
+    }
+  }
+
+  Future<void> saveBarkConfig({
+    required String pairId,
+    required String uid,
+    required String barkKey,
+    String? sound,
+    bool timeSensitive = false,
+  }) async {
+    final fs = _firestore;
+    if (fs == null) return;
+    final trimmedKey = barkKey.trim();
+    if (trimmedKey.isEmpty) {
+      await fs
+          .collection('pairs')
+          .doc(pairId)
+          .collection('pushRelays')
+          .doc(uid)
+          .delete();
+      return;
+    }
+    if (!barkKeyRegex.hasMatch(trimmedKey)) {
+      throw ArgumentError(
+        'Bark key must be 8-128 letters, numbers, "-" or "_".',
+      );
+    }
+    final trimmedSound = sound?.trim() ?? '';
+    if (trimmedSound.isNotEmpty && !barkSoundRegex.hasMatch(trimmedSound)) {
+      throw ArgumentError(
+        'Bark sound must be 1-64 letters, numbers, ".", "-" or "_".',
+      );
+    }
+    await fs
+        .collection('pairs')
+        .doc(pairId)
+        .collection('pushRelays')
+        .doc(uid)
+        .set(<String, dynamic>{
+      'bark': <String, dynamic>{
+        'enabled': true,
+        'deviceKey': trimmedKey,
+        'sound': trimmedSound,
+        'timeSensitive': timeSensitive,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<String> sendTestBarkAlert({
+    required String barkKey,
+    String? sound,
+    bool timeSensitive = false,
+    String? barkBaseUrl,
+  }) async {
+    final trimmedKey = barkKey.trim();
+    if (!barkKeyRegex.hasMatch(trimmedKey)) {
+      throw ArgumentError(
+        'Bark key must be 8-128 letters, numbers, "-" or "_".',
+      );
+    }
+    final trimmedSound = sound?.trim() ?? '';
+    if (trimmedSound.isNotEmpty && !barkSoundRegex.hasMatch(trimmedSound)) {
+      throw ArgumentError(
+        'Bark sound must be 1-64 letters, numbers, ".", "-" or "_".',
+      );
+    }
+    final client = HttpClient();
+    try {
+      if (barkBaseUrl == null &&
+          _workerBaseUrl.isNotEmpty &&
+          _getFirebaseIdToken != null) {
+        final token = await _getFirebaseIdToken();
+        if (token != null && token.isNotEmpty) {
+          final req =
+              await client.postUrl(Uri.parse('$_workerBaseUrl/bark/test'));
+          req.headers.set('Authorization', 'Bearer $token');
+          req.headers.set('Content-Type', 'application/json');
+          req.write(jsonEncode(<String, dynamic>{
+            'deviceKey': trimmedKey,
+            'sound': trimmedSound,
+            'timeSensitive': timeSensitive,
+          }));
+          final res = await req.close().timeout(const Duration(seconds: 10));
+          final body = await utf8.decodeStream(res);
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            throw StateError('Bark HTTP ${res.statusCode}: $body');
+          }
+          return 'Test alert sent';
+        }
+      }
+      final base = (barkBaseUrl ?? 'https://api.day.app')
+          .trim()
+          .replaceAll(RegExp(r'/+$'), '');
+      final uri = Uri.parse('$base/${Uri.encodeComponent(trimmedKey)}');
+      final req = await client.postUrl(uri);
+      req.headers.set('Content-Type', 'application/json');
+      req.write(jsonEncode(<String, dynamic>{
+        'title': 'EchoLink',
+        'body': 'Partner tone test',
+        'group': 'echolink',
+        if (trimmedSound.isNotEmpty) 'sound': trimmedSound,
+        if (timeSensitive) 'level': 'timeSensitive',
+      }));
+      final res = await req.close().timeout(const Duration(seconds: 10));
+      final body = await utf8.decodeStream(res);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw StateError('Bark HTTP ${res.statusCode}: $body');
+      }
+      return 'Test alert sent';
+    } finally {
+      client.close();
     }
   }
 

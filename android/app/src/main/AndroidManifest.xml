@@ -55,6 +55,12 @@
             android:stopWithTask="false" />
 
         <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="echolink_partner_tone_v2" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_echolink" />
+        <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
     </application>

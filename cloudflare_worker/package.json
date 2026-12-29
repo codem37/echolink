@@ -5,11 +5,14 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "npx tsc --noEmit && npx tsc --target ES2022 --module commonjs --moduleResolution node --outDir .test-dist --noEmit false && node --test test/*.test.mjs"
+    "test": "npx tsc --noEmit && npx esbuild src/index.ts src/location_routes.ts src/ping_routes.ts src/webpush_routes.ts --outdir=.test-dist --format=cjs --platform=node && node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250405.0",
     "typescript": "^5.8.2",
     "wrangler": "^4.10.0"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0"
   }
 }

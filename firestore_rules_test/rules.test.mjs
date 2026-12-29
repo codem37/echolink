@@ -452,6 +452,15 @@ test('pushTokens are owner-writable and owner-deletable for Android and iOS', as
     }),
   );
 
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pushTokens', 'uid_b'), {
+      token: 'BarkKey123456',
+      platform: 'ios_bark',
+      sound: 'bell',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
   await assertFails(
     setDoc(doc(dbA, 'pairs', 'pair_active', 'pushTokens', 'uid_a'), {
       token: 'fcm_token_bad_platform',
@@ -473,6 +482,51 @@ test('pushTokens are owner-writable and owner-deletable for Android and iOS', as
   );
   await assertSucceeds(
     deleteDoc(doc(dbB, 'pairs', 'pair_active', 'pushTokens', 'uid_b')),
+  );
+});
+
+test('pushRelays are owner-writable and validate Bark key format', async () => {
+  const dbA = testEnv.authenticatedContext('uid_a').firestore();
+  const dbB = testEnv.authenticatedContext('uid_b').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pushRelays', 'uid_b'), {
+      bark: {
+        enabled: true,
+        deviceKey: 'BarkValidKey_1234',
+        sound: 'minuet',
+        timeSensitive: true,
+        updatedAt: serverTimestamp(),
+      },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertFails(
+    setDoc(doc(dbB, 'pairs', 'pair_active', 'pushRelays', 'uid_b'), {
+      bark: {
+        enabled: true,
+        deviceKey: 'bad/../../key',
+        sound: 'minuet',
+        timeSensitive: false,
+        updatedAt: serverTimestamp(),
+      },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertFails(
+    setDoc(doc(dbA, 'pairs', 'pair_active', 'pushRelays', 'uid_b'), {
+      bark: {
+        enabled: true,
+        deviceKey: 'BarkValidKey_1234',
+      },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  await assertSucceeds(
+    deleteDoc(doc(dbB, 'pairs', 'pair_active', 'pushRelays', 'uid_b')),
   );
 });
 

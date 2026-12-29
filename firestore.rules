@@ -270,9 +270,43 @@ service cloud.firestore {
           && isPairMember(parentPair())
           && parentPair().status == 'active'
           && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt', 'sound'])
           && request.resource.data.token is string
-          && request.resource.data.platform in ['android', 'ios'];
+          && request.resource.data.token.size() > 0
+          && request.resource.data.platform in ['android', 'ios', 'ios_bark']
+          && (!('sound' in request.resource.data)
+            || (request.resource.data.sound is string && request.resource.data.sound.size() <= 64));
+
+        allow delete: if isSignedIn()
+          && isPairMember(parentPair())
+          && request.auth.uid == uid;
+      }
+
+      // Optional iOS Bark push relay configuration (owner-managed; never overwrites native pushTokens).
+      match /pushRelays/{uid} {
+        function parentPair() {
+          return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+        }
+
+        allow read: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active';
+
+        allow create, update: if isSignedIn()
+          && isPairMember(parentPair())
+          && parentPair().status == 'active'
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['bark', 'updatedAt'])
+          && request.resource.data.bark is map
+          && request.resource.data.bark.keys().hasOnly(['enabled', 'deviceKey', 'sound', 'timeSensitive', 'updatedAt'])
+          && request.resource.data.bark.enabled is bool
+          && request.resource.data.bark.deviceKey is string
+          && request.resource.data.bark.deviceKey.matches('^[A-Za-z0-9_-]{8,128}$')
+          && (!('sound' in request.resource.data.bark)
+            || (request.resource.data.bark.sound is string
+              && request.resource.data.bark.sound.matches('^[A-Za-z0-9._-]{0,64}$')))
+          && (!('timeSensitive' in request.resource.data.bark)
+            || request.resource.data.bark.timeSensitive is bool);
 
         allow delete: if isSignedIn()
           && isPairMember(parentPair())

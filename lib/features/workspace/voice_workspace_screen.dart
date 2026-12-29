@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
@@ -510,6 +512,31 @@ class _SettingsTabContent extends StatelessWidget {
                   ),
                 ),
               ],
+              if (!kIsWeb &&
+                  defaultTargetPlatform == TargetPlatform.android &&
+                  controller.allowPartnerTones) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Swiping EchoLink from Recents still delivers tones, but App Info -> Force Stop blocks alerts until EchoLink is reopened.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: controller.openBatteryOptimizationSettings,
+                    icon: const Icon(Icons.battery_saver_outlined, size: 18),
+                    label: const Text('Battery Settings'),
+                  ),
+                ),
+              ],
+              if (!kIsWeb &&
+                  defaultTargetPlatform == TargetPlatform.iOS &&
+                  controller.allowPartnerTones) ...[
+                const SizedBox(height: 8),
+                _IosBarkRelaySection(controller: controller),
+              ],
             ],
           ),
         ),
@@ -705,6 +732,263 @@ class _StatusChip extends StatelessWidget {
       label: label,
       active: active,
       color: color,
+    );
+  }
+}
+
+class _IosBarkRelaySection extends StatefulWidget {
+  const _IosBarkRelaySection({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_IosBarkRelaySection> createState() => _IosBarkRelaySectionState();
+}
+
+class _IosBarkRelaySectionState extends State<_IosBarkRelaySection> {
+  late final TextEditingController _keyCtrl;
+  late final TextEditingController _soundCtrl;
+  bool _timeSensitive = false;
+  String? _status;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _keyCtrl = TextEditingController(text: widget.controller.barkKey ?? '');
+    _soundCtrl = TextEditingController(text: widget.controller.barkSound ?? '');
+    _timeSensitive = widget.controller.barkTimeSensitive;
+  }
+
+  @override
+  void didUpdateWidget(covariant _IosBarkRelaySection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_keyCtrl.text.isEmpty && (widget.controller.barkKey ?? '').isNotEmpty) {
+      _keyCtrl.text = widget.controller.barkKey!;
+    }
+    if (_soundCtrl.text.isEmpty &&
+        (widget.controller.barkSound ?? '').isNotEmpty) {
+      _soundCtrl.text = widget.controller.barkSound!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _keyCtrl.dispose();
+    _soundCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final code = c.webPushPairCode;
+    final expiresAt = c.webPushCodeExpiresAt;
+    final remainingMin = expiresAt == null
+        ? null
+        : expiresAt.difference(DateTime.now()).inMinutes.clamp(0, 10);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'iOS Background Alerts (Sideloaded Builds)',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Option 1 — Safari Web Push (No extra app)',
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: AppColors.accentInk,
+              ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          c.webPushEnabled
+              ? 'Status: Connected (uses standard iPhone alert sound; works with Safari and Home Screen app closed).'
+              : 'Status: Not linked (uses standard iPhone alert sound; works with Safari and Home Screen app closed).',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: c.webPushEnabled
+                    ? AppColors.success
+                    : AppColors.textSecondary,
+              ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      final err = await c.generateWebPushPairCode();
+                      if (mounted) {
+                        setState(() {
+                          _busy = false;
+                          if (err != null) _status = err;
+                        });
+                      }
+                    },
+              child: const Text('Generate pairing code'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : c.refreshWebPushStatus,
+              child: const Text('Refresh status'),
+            ),
+            if (c.webPushEnabled)
+              TextButton(
+                onPressed: _busy ? null : c.disconnectWebPush,
+                child: const Text('Disconnect'),
+              ),
+          ],
+        ),
+        if (code != null) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Code: $code${remainingMin != null ? ' (${remainingMin}m left)' : ''}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2,
+                      ),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: code));
+                  setState(() => _status = 'Pairing code copied.');
+                },
+                child: const Text('Copy'),
+              ),
+              if (c.webPushSetupUrl != null)
+                TextButton(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: c.webPushSetupUrl!));
+                    setState(() => _status = 'Setup URL copied—open in Safari.');
+                  },
+                  child: const Text('Copy Setup URL'),
+                ),
+            ],
+          ),
+        ],
+        const Divider(height: 20),
+        Text(
+          'Option 2 — Bark Relay (Custom chime)',
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: AppColors.accentInk,
+              ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Requires free Bark app from the App Store.',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _keyCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Bark device key',
+            hintText: 'e.g. aBcDeFgHiJkLmN1234',
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _soundCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Sound name (optional)',
+            hintText: 'e.g. minuet',
+            isDense: true,
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Time-sensitive'),
+          value: _timeSensitive,
+          onChanged: (v) => setState(() => _timeSensitive = v),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() {
+                        _busy = true;
+                        _status = null;
+                      });
+                      final err = await c.saveBarkRelayConfig(
+                        barkKey: _keyCtrl.text,
+                        sound: _soundCtrl.text,
+                        timeSensitive: _timeSensitive,
+                      );
+                      if (mounted) {
+                        setState(() {
+                          _busy = false;
+                          _status = err ??
+                              (_keyCtrl.text.trim().isEmpty
+                                  ? 'Bark relay cleared.'
+                                  : 'Bark relay saved.');
+                        });
+                      }
+                    },
+              child: const Text('Save'),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() {
+                        _busy = true;
+                        _status = null;
+                      });
+                      final msg = await c.sendBarkTestAlert(
+                        barkKey: _keyCtrl.text,
+                        sound: _soundCtrl.text,
+                        timeSensitive: _timeSensitive,
+                      );
+                      if (mounted) {
+                        setState(() {
+                          _busy = false;
+                          _status = msg;
+                        });
+                      }
+                    },
+              child: const Text('Test alert'),
+            ),
+          ],
+        ),
+        if (_status != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            _status!,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: _status!.startsWith('Test failed') ||
+                          _status!.contains('Invalid')
+                      ? AppColors.danger
+                      : AppColors.accentInk,
+                ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Text(
+          'Sideloaded iOS builds cannot use native APNs without a paid Apple Developer account.',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+        ),
+      ],
     );
   }
 }
